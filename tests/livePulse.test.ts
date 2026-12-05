@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsRingBuffer } from '../src/engine/analytics';
 import {
+  BASELINE_PER_GAME,
   getLivePulseStats,
   livePulse,
   LivePulseClient,
+  parseRpcPulseStats,
   pingVisit,
   recordRoundComplete,
   startHeartbeat,
   stopHeartbeat,
+  STREET_GAME_IDS,
   subscribeLivePulse,
 } from '../src/engine/livePulse';
 import { StorageService } from '../src/engine/storage';
@@ -181,12 +184,14 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
       totalVisitors: 245,
       onlineNow: 19,
       totalRounds: 812,
+      minutesSaved: 1624,
       trendingGame: 'lagori',
       perGame: {
         goli: 300,
         lagori: 340,
         'gilli-danda': 102,
         bambaram: 70,
+        'gully-protocol': 0,
       },
       source: 'live',
     });
@@ -205,17 +210,19 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
       totalVisitors: 246,
       onlineNow: 20,
       totalRounds: 813,
+      minutesSaved: 1626,
       trendingGame: 'bambaram',
       perGame: {
         goli: 300,
         lagori: 340,
         'gilli-danda': 102,
         bambaram: 71,
+        'gully-protocol': 0,
       },
       source: 'live',
     });
 
-    // Derives trendingGame & totalRounds when omitted, and falls back to local on empty/invalid JSON body
+    // Derives trendingGame, totalRounds & minutesSaved when omitted, normalizes gully_protocol, and falls back to local on empty body
     const partialFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -223,7 +230,7 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
           JSON.stringify({
             total_visitors: 12,
             online_now: 3,
-            per_game: { goli: 5, lagori: 15, gilli_danda: 2, bambaram: 1 },
+            per_game: { goli: 5, lagori: 15, gilli_danda: 2, bambaram: 1, gully_protocol: 22 },
           }),
           { status: 200 },
         ),
@@ -239,14 +246,79 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
     expect(derived).toEqual({
       totalVisitors: 12,
       onlineNow: 3,
-      totalRounds: 23,
-      trendingGame: 'lagori',
-      perGame: { goli: 5, lagori: 15, 'gilli-danda': 2, bambaram: 1 },
+      totalRounds: 45,
+      minutesSaved: 90,
+      trendingGame: 'gully-protocol',
+      perGame: { goli: 5, lagori: 15, 'gilli-danda': 2, bambaram: 1, 'gully-protocol': 22 },
       source: 'live',
     });
 
     const fallbackAfterEmpty = await partialClient.recordRoundComplete('lagori');
     expect(fallbackAfterEmpty.source).toBe('local');
+    expect(fallbackAfterEmpty.minutesSaved).toBe(fallbackAfterEmpty.totalRounds * 2);
+  });
+
+  it('accepts optional server minutes_saved or falls back to totalRounds * 2 in parseRpcPulseStats', () => {
+    const fallback: LivePulseStats = {
+      totalVisitors: 100,
+      onlineNow: 5,
+      totalRounds: 50,
+      minutesSaved: 100,
+      trendingGame: 'goli',
+      perGame: {
+        goli: 20,
+        lagori: 10,
+        'gilli-danda': 8,
+        bambaram: 7,
+        'gully-protocol': 5,
+      },
+      source: 'local',
+    };
+
+    const withServerMinutes = parseRpcPulseStats(
+      {
+        total_visitors: 120,
+        online_now: 9,
+        total_rounds: 300,
+        minutes_saved: 615,
+        trending_game: 'gully-protocol',
+        per_game: {
+          goli: 80,
+          lagori: 60,
+          'gilli-danda': 40,
+          bambaram: 30,
+          'gully-protocol': 90,
+        },
+      },
+      fallback,
+    );
+    expect(withServerMinutes).toEqual({
+      totalVisitors: 120,
+      onlineNow: 9,
+      totalRounds: 300,
+      minutesSaved: 615,
+      trendingGame: 'gully-protocol',
+      perGame: {
+        goli: 80,
+        lagori: 60,
+        'gilli-danda': 40,
+        bambaram: 30,
+        'gully-protocol': 90,
+      },
+      source: 'live',
+    });
+
+    const withoutServerMinutes = parseRpcPulseStats(
+      {
+        total_visitors: 121,
+        online_now: 10,
+        total_rounds: 301,
+        minutes_saved: null,
+      },
+      fallback,
+    );
+    expect(withoutServerMinutes?.totalRounds).toBe(301);
+    expect(withoutServerMinutes?.minutesSaved).toBe(602);
   });
 
   it('notifies subscribers optimistically on recordRoundComplete before remote RPC resolves, and clones snapshots', async () => {
@@ -299,13 +371,15 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
     await client.pingVisit();
     expect(events).toHaveLength(2);
     expect(events[1].totalRounds).toBe(500);
+    expect(events[1].minutesSaved).toBe(1000);
     expect(events[1].source).toBe('live');
 
-    // Start round complete -> subscriber must receive optimistic +1 IMMEDIATELY before fetch resolves
-    const pendingRound = client.recordRoundComplete('gilli-danda');
+    // Start round complete -> subscriber must receive optimistic +1 round & +2 minutesSaved IMMEDIATELY before fetch resolves
+    const pendingRound = client.recordRoundComplete('gully-protocol');
     expect(events).toHaveLength(3);
     expect(events[2].totalRounds).toBe(501);
-    expect(events[2].perGame['gilli-danda']).toBe(91);
+    expect(events[2].minutesSaved).toBe(1002);
+    expect(events[2].perGame['gully-protocol']).toBe(1);
     expect(events[2].source).toBe('live');
 
     // Resolve remote RPC with authoritative server count (e.g. another player also completed one)
@@ -320,8 +394,9 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
             per_game: {
               goli: 201,
               lagori: 150,
-              'gilli-danda': 92,
+              'gilli-danda': 90,
               bambaram: 60,
+              'gully-protocol': 2,
             },
           },
         ]),
@@ -332,7 +407,8 @@ describe('LivePulseClient Supabase RPC requests & payload parsing', () => {
     const finalStats = await pendingRound;
     expect(events).toHaveLength(4);
     expect(finalStats.totalRounds).toBe(503);
-    expect(finalStats.perGame['gilli-danda']).toBe(92);
+    expect(finalStats.minutesSaved).toBe(1006);
+    expect(finalStats.perGame['gully-protocol']).toBe(2);
 
     unsubscribe();
     await client.pingVisit();
@@ -354,28 +430,43 @@ describe('LivePulseClient offline / missing-env local fallback', () => {
       fetchFn: neverFetch,
     });
 
+    expect(STREET_GAME_IDS).toContain('gully-protocol');
+    expect(BASELINE_PER_GAME['gully-protocol']).toBeGreaterThan(0);
+
     const visitStats = await client.pingVisit();
     expect(neverFetch).not.toHaveBeenCalled();
     expect(visitStats.source).toBe('local');
     expect(visitStats.totalVisitors).toBeGreaterThanOrEqual(1);
     expect(visitStats.onlineNow).toBeGreaterThanOrEqual(1);
     expect(visitStats.totalRounds).toBeGreaterThan(0);
+    expect(visitStats.minutesSaved).toBe(visitStats.totalRounds * 2);
     expect(visitStats.perGame.goli).toBeGreaterThan(0);
     expect(visitStats.perGame.lagori).toBeGreaterThan(0);
     expect(visitStats.perGame['gilli-danda']).toBeGreaterThan(0);
     expect(visitStats.perGame.bambaram).toBeGreaterThan(0);
+    expect(visitStats.perGame['gully-protocol']).toBe(BASELINE_PER_GAME['gully-protocol']);
 
     const beforeLagori = visitStats.perGame.lagori;
+    const beforeProtocol = visitStats.perGame['gully-protocol'];
     const beforeTotal = visitStats.totalRounds;
-    const afterRound = await client.recordRoundComplete('lagori');
-    expect(afterRound.source).toBe('local');
-    expect(afterRound.perGame.lagori).toBe(beforeLagori + 1);
-    expect(afterRound.totalRounds).toBe(beforeTotal + 1);
+    const afterLagori = await client.recordRoundComplete('lagori');
+    expect(afterLagori.source).toBe('local');
+    expect(afterLagori.perGame.lagori).toBe(beforeLagori + 1);
+    expect(afterLagori.totalRounds).toBe(beforeTotal + 1);
+    expect(afterLagori.minutesSaved).toBe((beforeTotal + 1) * 2);
+
+    const afterProtocol = await client.recordRoundComplete('gully-protocol');
+    expect(afterProtocol.source).toBe('local');
+    expect(afterProtocol.perGame['gully-protocol']).toBe(beforeProtocol + 1);
+    expect(afterProtocol.totalRounds).toBe(beforeTotal + 2);
+    expect(afterProtocol.minutesSaved).toBe((beforeTotal + 2) * 2);
 
     // Reloading reads persisted local fallback counts
     const reloaded = new LivePulseClient({ url: '', anonKey: '', fetchFn: neverFetch });
     expect(reloaded.getStats().perGame.lagori).toBe(beforeLagori + 1);
-    expect(reloaded.getStats().totalRounds).toBe(beforeTotal + 1);
+    expect(reloaded.getStats().perGame['gully-protocol']).toBe(beforeProtocol + 1);
+    expect(reloaded.getStats().totalRounds).toBe(beforeTotal + 2);
+    expect(reloaded.getStats().minutesSaved).toBe((beforeTotal + 2) * 2);
 
     expect(errSpy).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
@@ -409,6 +500,7 @@ describe('LivePulseClient offline / missing-env local fallback', () => {
     const afterOfflineRound = await client.recordRoundComplete('goli');
     expect(afterOfflineRound.source).toBe('local');
     expect(afterOfflineRound.totalRounds).toBe(baseRounds + 1);
+    expect(afterOfflineRound.minutesSaved).toBe((baseRounds + 1) * 2);
 
     // Now test throwing localStorage + network throw still accumulates in memory cleanly
     vi.stubGlobal('localStorage', {
@@ -425,10 +517,12 @@ describe('LivePulseClient offline / missing-env local fallback', () => {
       fetchFn: failingFetch,
     });
     const startRounds = memClient.getStats().totalRounds;
-    const firstMem = await memClient.recordRoundComplete('bambaram');
+    const firstMem = await memClient.recordRoundComplete('gully-protocol');
     const secondMem = await memClient.recordRoundComplete('goli');
     expect(firstMem.totalRounds).toBe(startRounds + 1);
+    expect(firstMem.minutesSaved).toBe((startRounds + 1) * 2);
     expect(secondMem.totalRounds).toBe(startRounds + 2);
+    expect(secondMem.minutesSaved).toBe((startRounds + 2) * 2);
     expect(secondMem.source).toBe('local');
 
     expect(errSpy).not.toHaveBeenCalled();
@@ -530,9 +624,10 @@ describe('LivePulse singleton bound exports', () => {
     const visited = await pingVisit();
     expect(visited.source).toBe('local');
 
-    const before = getLivePulseStats().perGame.goli;
-    const updated = await recordRoundComplete('goli');
-    expect(updated.perGame.goli).toBe(before + 1);
+    const before = getLivePulseStats().perGame['gully-protocol'];
+    const updated = await recordRoundComplete('gully-protocol');
+    expect(updated.perGame['gully-protocol']).toBe(before + 1);
+    expect(updated.minutesSaved).toBe(updated.totalRounds * 2);
 
     startHeartbeat();
     stopHeartbeat();

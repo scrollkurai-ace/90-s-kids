@@ -31,7 +31,7 @@ const DEFAULT_UUID_STORAGE_KEY = 'gully_visitor_uuid_v1';
 const DEFAULT_LOCAL_STATE_KEY = 'gully_pulse_local_v1';
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 90_000;
 
-const STREET_GAME_IDS: readonly StreetGameId[] = [
+export const STREET_GAME_IDS: readonly StreetGameId[] = [
   'goli',
   'lagori',
   'gilli-danda',
@@ -39,7 +39,7 @@ const STREET_GAME_IDS: readonly StreetGameId[] = [
   'gully-protocol',
 ];
 
-const BASELINE_PER_GAME: Record<StreetGameId, number> = {
+export const BASELINE_PER_GAME: Record<StreetGameId, number> = {
   goli: 1420,
   lagori: 980,
   'gilli-danda': 760,
@@ -88,6 +88,9 @@ function normalizeGameKey(raw: string): string {
   if (trimmed === 'gilli_danda' || trimmed === 'gilliDanda') {
     return 'gilli-danda';
   }
+  if (trimmed === 'gully_protocol' || trimmed === 'gullyProtocol') {
+    return 'gully-protocol';
+  }
   return trimmed;
 }
 
@@ -107,6 +110,7 @@ function createBaselinePerGame(): Record<string, number> {
     lagori: BASELINE_PER_GAME.lagori,
     'gilli-danda': BASELINE_PER_GAME['gilli-danda'],
     bambaram: BASELINE_PER_GAME.bambaram,
+    'gully-protocol': BASELINE_PER_GAME['gully-protocol'],
   };
 }
 
@@ -294,6 +298,8 @@ function hasAnyPulseField(obj: Record<string, unknown>): boolean {
     'onlineNow',
     'total_rounds',
     'totalRounds',
+    'minutes_saved',
+    'minutesSaved',
     'trending_game',
     'trendingGame',
     'per_game',
@@ -302,7 +308,10 @@ function hasAnyPulseField(obj: Record<string, unknown>): boolean {
   return keys.some((k) => Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined);
 }
 
-function parseRpcPulseStats(payload: unknown, fallback: LivePulseStats): LivePulseStats | null {
+export function parseRpcPulseStats(
+  payload: unknown,
+  fallback: LivePulseStats,
+): LivePulseStats | null {
   const unwrapped = Array.isArray(payload) ? payload[0] : payload;
   if (!unwrapped || typeof unwrapped !== 'object' || Array.isArray(unwrapped)) {
     return null;
@@ -314,13 +323,17 @@ function parseRpcPulseStats(payload: unknown, fallback: LivePulseStats): LivePul
   }
 
   const rawPerGame = obj.per_game ?? obj.perGame;
+  const hasPerGameObject = Boolean(
+    rawPerGame && typeof rawPerGame === 'object' && !Array.isArray(rawPerGame),
+  );
   let perGame: Record<string, number>;
-  if (rawPerGame && typeof rawPerGame === 'object' && !Array.isArray(rawPerGame)) {
+  if (hasPerGameObject) {
     perGame = {
       goli: 0,
       lagori: 0,
       'gilli-danda': 0,
       bambaram: 0,
+      'gully-protocol': 0,
     };
     for (const [rawKey, rawVal] of Object.entries(rawPerGame as Record<string, unknown>)) {
       const key = normalizeGameKey(rawKey);
@@ -339,10 +352,17 @@ function parseRpcPulseStats(payload: unknown, fallback: LivePulseStats): LivePul
 
   const rawRounds = obj.total_rounds ?? obj.totalRounds;
   const computedSum = sumPerGame(perGame);
+  const fallbackRounds = hasPerGameObject ? computedSum : fallback.totalRounds;
   const totalRounds =
     rawRounds !== undefined && rawRounds !== null
-      ? toNonNegativeInt(rawRounds, computedSum)
-      : computedSum;
+      ? toNonNegativeInt(rawRounds, fallbackRounds)
+      : fallbackRounds;
+
+  const rawMinutesSaved = obj.minutes_saved ?? obj.minutesSaved;
+  const minutesSaved =
+    rawMinutesSaved !== undefined && rawMinutesSaved !== null
+      ? toNonNegativeInt(rawMinutesSaved, totalRounds * 2)
+      : totalRounds * 2;
 
   const rawTrending = obj.trending_game ?? obj.trendingGame;
   const trendingGame =
@@ -353,7 +373,7 @@ function parseRpcPulseStats(payload: unknown, fallback: LivePulseStats): LivePul
     totalVisitors,
     onlineNow,
     totalRounds,
-    minutesSaved: totalRounds * 2,
+    minutesSaved,
     trendingGame,
     perGame,
     source: 'live',

@@ -21,6 +21,7 @@ import { CommandPalette, type CommandPaletteAction } from './ui/CommandPalette';
 import { MarbleLockerModal } from './ui/MarbleLockerModal';
 
 const SHORTCUT_GAME_MAP: Record<string, StreetGameId> = {
+  '0': 'gully-protocol',
   '1': 'goli',
   '2': 'lagori',
   '3': 'gilli-danda',
@@ -45,6 +46,7 @@ function formatStageTitle(
   gameId: StreetGameId,
   mode: 'rival' | 'daily' | 'endless',
   rivalId?: string,
+  startStage?: 1 | 2 | 3,
 ): string {
   if (gameId === 'goli') {
     if (mode === 'daily') {
@@ -55,6 +57,15 @@ function formatStageTitle(
     }
     const rival = RIVALS.find((r) => r.id === rivalId);
     return rival ? `Goli · #${rival.order} ${rival.name}` : 'Goli';
+  }
+  if (gameId === 'gully-protocol') {
+    if (startStage === 2) {
+      return 'Gully Protocol: 1998 · Ep 2: Bazaar Street';
+    }
+    if (startStage === 3) {
+      return 'Gully Protocol: 1998 · Ep 3: Streetlight Curfew';
+    }
+    return 'Gully Protocol: 1998';
   }
   return getWorkbenchGameById(gameId).title;
 }
@@ -156,11 +167,13 @@ function boot(): void {
   };
 
   const unmountGame = (): void => {
+    audio.stopProtocolTheme?.();
     if (activeSession) {
       try {
         activeSession.destroy();
       } finally {
         activeSession = null;
+        audio.stopProtocolTheme?.();
       }
     }
     if (gameStage) {
@@ -203,7 +216,11 @@ function boot(): void {
   const launchGame = (
     gameId: StreetGameId,
     source: LaunchSource = 'card',
-    options?: { mode?: 'rival' | 'daily' | 'endless'; rivalId?: string },
+    options?: {
+      mode?: 'rival' | 'daily' | 'endless';
+      rivalId?: string;
+      startStage?: 1 | 2 | 3;
+    },
   ): void => {
     const mode = options?.mode ?? 'rival';
     const rivalId =
@@ -233,7 +250,8 @@ function boot(): void {
     const muted = audio.isMuted();
     const isGoli = gameId === 'goli';
     const isDailyLock = isGoli && mode === 'daily';
-    const stageTitle = formatStageTitle(gameId, mode, rivalId);
+    const isLandscapeProtocol = gameId === 'gully-protocol';
+    const stageTitle = formatStageTitle(gameId, mode, rivalId, options?.startStage);
 
     stageViewport.innerHTML = `
       <header class="play-stage-topbar">
@@ -272,7 +290,11 @@ function boot(): void {
         </div>
       </header>
       <div class="play-stage-body">
-        <div class="arcade-screen" id="arcade-screen" data-testid="arcade-screen"></div>
+        <div
+          class="arcade-screen${isLandscapeProtocol ? ' arcade-screen--landscape' : ''}"
+          id="arcade-screen"
+          data-testid="arcade-screen"
+        ></div>
       </div>
     `;
 
@@ -318,6 +340,7 @@ function boot(): void {
       analytics,
       mode,
       rivalId,
+      startStage: options?.startStage,
       onExitToMap: showHome,
       onExitToHub: showHome,
       onOpenLocker: openLocker,
@@ -343,7 +366,95 @@ function boot(): void {
     const dailyPuzzle = getDailyPuzzle(dateKey);
     const sortedRivals = [...RIVALS].sort((a, b) => a.order - b.order);
 
-    const gameActions: CommandPaletteAction[] = WORKBENCH_GAMES.map((game) => ({
+    const protocolActions: CommandPaletteAction[] = [
+      {
+        id: 'game-gully-protocol',
+        title: 'GULLY PROTOCOL: 1998',
+        subtitle:
+          save.protocolCleared && save.protocolBestTimeMs !== null
+            ? `3-Stage Story Side-Scroller · Best ${(save.protocolBestTimeMs / 1000).toFixed(1)}s`
+            : '3-Stage Story Side-Scroller · 4:30 PM Back Lane to Curfew',
+        category: 'Story Mode',
+        shortcut: '0',
+        keywords: [
+          'gully-protocol',
+          'gully',
+          'protocol',
+          '1998',
+          'story',
+          'side-scroller',
+          'scroll',
+          'bots',
+          'ice-stick',
+        ],
+        run: () => launchGame('gully-protocol', 'command_palette', { startStage: 1 }),
+      },
+      {
+        id: 'protocol-episode-1',
+        title: 'Ep 1 · Every Game Needs a Hero',
+        subtitle: 'Gully Protocol: 1998 · 4:30 PM Back Lane (Stage 1)',
+        category: 'Story Episode',
+        keywords: [
+          'gully',
+          'protocol',
+          '1998',
+          'episode',
+          'ep 1',
+          'ep1',
+          'stage 1',
+          '4:30',
+          'back lane',
+          'hero',
+        ],
+        run: () => launchGame('gully-protocol', 'command_palette', { startStage: 1 }),
+      },
+      {
+        id: 'protocol-episode-2',
+        title: 'Ep 2 · Every Hero Needs a Powerup',
+        subtitle: 'Gully Protocol: 1998 · 5:30 PM Bazaar · Orange Ice-Stick (Stage 2)',
+        category: 'Story Episode',
+        keywords: [
+          'gully',
+          'protocol',
+          '1998',
+          'episode',
+          'ep 2',
+          'ep2',
+          'stage 2',
+          '5:30',
+          'bazaar',
+          'powerup',
+          'ice-stick',
+          'sugar rush',
+        ],
+        run: () => launchGame('gully-protocol', 'command_palette', { startStage: 2 }),
+      },
+      {
+        id: 'protocol-episode-3',
+        title: 'Ep 3 · Every Hero Needs a Theme',
+        subtitle: 'Gully Protocol: 1998 · 6:15 PM Curfew · Notification Bell Boss (Stage 3)',
+        category: 'Story Episode',
+        keywords: [
+          'gully',
+          'protocol',
+          '1998',
+          'episode',
+          'ep 3',
+          'ep3',
+          'stage 3',
+          '6:15',
+          'curfew',
+          'boss',
+          'notification',
+          'theme',
+        ],
+        run: () => launchGame('gully-protocol', 'command_palette', { startStage: 3 }),
+      },
+    ];
+
+    const gameActions: CommandPaletteAction[] = WORKBENCH_GAMES.filter(
+      (game) => game.id !== 'gully-protocol',
+    ).map((game) => ({
       id: `game-${game.id}`,
       title: game.id === 'lagori' ? 'Seven Stones (Lagori)' : game.title,
       subtitle: `${game.localAlias} · ${game.categoryLabel}`,
@@ -429,6 +540,7 @@ function boot(): void {
       };
     });
 
+    const ambienceOn = audio.isEveningAmbienceOn?.() ?? false;
     const settingsActions: CommandPaletteAction[] = [
       {
         id: 'toggle-mute',
@@ -440,9 +552,19 @@ function boot(): void {
         keywords: ['sound', 'audio', 'mute', 'unmute', 'sfx'],
         run: () => toggleMute(),
       },
+      {
+        id: 'toggle-ambience',
+        title: ambienceOn ? 'Turn Off 90s Dusk Audio' : 'Turn On 90s Dusk Audio',
+        subtitle: ambienceOn
+          ? 'Stop evening lane breeze and cricket ambience'
+          : 'Play warm 6:15 PM evening breeze & cricket ambience',
+        category: 'Audio',
+        keywords: ['dusk', 'audio', 'ambience', 'evening', 'crickets', '90s', 'sound'],
+        run: () => toggleAmbience(),
+      },
     ];
 
-    return [...gameActions, ...modeActions, ...rivalActions, ...settingsActions];
+    return [...protocolActions, ...gameActions, ...modeActions, ...rivalActions, ...settingsActions];
   };
 
   const commandPalette = new CommandPalette(appRoot, audio, buildPaletteActions);
@@ -514,6 +636,8 @@ function boot(): void {
           mode: 'rival',
           rivalId: getNextUnlockedRivalId(storage.load()),
         });
+      } else if (shortcutGameId === 'gully-protocol') {
+        launchGame('gully-protocol', 'shortcut', { startStage: 1 });
       } else {
         launchGame(shortcutGameId, 'shortcut');
       }
@@ -524,6 +648,7 @@ function boot(): void {
 
   const stopPulseOnUnload = (): void => {
     livePulse.stopHeartbeat();
+    audio.stopProtocolTheme?.();
     audio.stopEveningAmbience?.();
     backdrop.destroy();
   };
