@@ -44,6 +44,11 @@ import {
   PROTOCOL_EPISODES,
   type StoryMoodSpec,
 } from './ninetyStoryData';
+import {
+  getCardArtworkPath,
+  renderVillageSceneFallbackSvg,
+  VILLAGE_ARTWORK_PATHS,
+} from './villageArtwork';
 
 export type LaunchSource = 'card' | 'command_palette' | 'shortcut' | 'recent' | 'story';
 
@@ -56,6 +61,7 @@ export interface HomeWorkbenchCallbacks {
   onOpenLocker: () => void;
   onToggleMute: () => void;
   onToggleAmbience?: () => void;
+  onReplayIntro?: () => void;
   onStoryMoodChange?: (mood: StoryMoodSpec) => void;
   onOpenCommandPalette: () => void;
 }
@@ -264,110 +270,36 @@ export class HomeWorkbench {
 
   private renderProtocolPreviewScene(): string {
     return `
-      <div class="wb-hero-preview" data-testid="protocol-preview-scene" aria-hidden="true">
-        <div class="wb-preview-hud">
-          <span class="wb-preview-tag">1998 · 5:30 PM</span>
-          <span class="wb-preview-tag wb-preview-tag--gold">16-BIT · 3 STAGES</span>
+      <figure class="wb-hero-preview" data-testid="protocol-preview-scene" aria-hidden="true">
+        <div class="wb-hero-frame-media">
+          ${renderVillageSceneFallbackSvg('wb-artwork-fallback wb-hero-fallback-svg')}
+          <img
+            class="wb-hero-artwork-img"
+            src="${escapeHtml(VILLAGE_ARTWORK_PATHS.heroStory)}"
+            alt="90s kids running down a golden-hour village street"
+            loading="eager"
+            decoding="async"
+          />
+          <div class="wb-hero-scrim"></div>
+          <div class="wb-hero-lamp-shimmer"></div>
+          <div class="wb-hero-dust-motes">
+            <span class="wb-dust-mote wb-dust-mote--1"></span>
+            <span class="wb-dust-mote wb-dust-mote--2"></span>
+            <span class="wb-dust-mote wb-dust-mote--3"></span>
+            <span class="wb-dust-mote wb-dust-mote--4"></span>
+            <span class="wb-dust-mote wb-dust-mote--5"></span>
+            <span class="wb-dust-mote wb-dust-mote--6"></span>
+          </div>
+          <div class="wb-preview-hud">
+            <span class="wb-preview-tag">1998 · 5:30 PM</span>
+            <span class="wb-preview-tag wb-preview-tag--gold">16-BIT · 3 STAGES</span>
+          </div>
         </div>
-        <svg class="wb-preview-svg" viewBox="0 0 320 180" shape-rendering="crispEdges">
-          <defs>
-            <linearGradient id="gp-hero-sky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#121214" />
-              <stop offset="55%" stop-color="#221728" />
-              <stop offset="100%" stop-color="#3b232a" />
-            </linearGradient>
-            <radialGradient id="gp-hero-lamp" cx="50%" cy="20%" r="75%">
-              <stop offset="0%" stop-color="#facc15" stop-opacity="0.34" />
-              <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.12" />
-              <stop offset="100%" stop-color="#121214" stop-opacity="0" />
-            </radialGradient>
-          </defs>
-
-          <!-- Twilight 90s skyline -->
-          <rect width="320" height="180" fill="url(#gp-hero-sky)" />
-          <polygon points="150,136 254,28 272,28 320,136" fill="url(#gp-hero-lamp)" />
-
-          <!-- Terraces & Yagi TV antenna -->
-          <path d="M0 136 V104 H36 V92 H74 V110 H126 V96 H178 V114 H232 V102 H284 V90 H320 V136 Z" fill="#141418" />
-          <rect x="52" y="70" width="2" height="22" fill="#3f3f46" />
-          <rect x="44" y="74" width="18" height="2" fill="#3f3f46" />
-          <rect x="46" y="79" width="14" height="2" fill="#3f3f46" />
-          <rect x="148" y="104" width="5" height="6" fill="#facc15" opacity="0.45" />
-          <rect x="157" y="104" width="5" height="6" fill="#facc15" opacity="0.28" />
-
-          <!-- Sodium streetlamp post -->
-          <rect x="268" y="26" width="4" height="112" fill="#27272a" />
-          <rect x="248" y="26" width="24" height="4" fill="#3f3f46" />
-          <rect x="248" y="30" width="10" height="4" fill="#fef08a" class="wb-preview-lamp-bulb" />
-
-          <!-- Asphalt street & chalk hopscotch -->
-          <rect x="0" y="136" width="320" height="44" fill="#18181b" />
-          <rect x="0" y="136" width="320" height="2" fill="#3f3f46" />
-          <rect x="20" y="152" width="18" height="2" fill="#facc15" opacity="0.35" />
-          <rect x="48" y="152" width="18" height="2" fill="#facc15" opacity="0.35" />
-          <rect x="122" y="156" width="24" height="2" fill="#fafafa" opacity="0.22" />
-          <rect x="180" y="150" width="16" height="10" fill="none" stroke="#facc15" stroke-width="1.2" opacity="0.28" />
-
-          <!-- Gully Kid '98 (handkerchief headband + wooden Danda) -->
-          <g class="wb-preview-hero-sprite">
-            <!-- Shadow -->
-            <rect x="52" y="138" width="24" height="4" fill="#09090b" opacity="0.7" />
-            <!-- Shoes & legs -->
-            <rect x="56" y="132" width="6" height="6" fill="#fafafa" />
-            <rect x="66" y="132" width="6" height="6" fill="#fafafa" />
-            <rect x="57" y="120" width="5" height="12" fill="#3b82f6" />
-            <rect x="66" y="120" width="5" height="12" fill="#2563eb" />
-            <!-- Torso -->
-            <rect x="55" y="102" width="18" height="18" fill="#facc15" />
-            <rect x="59" y="106" width="10" height="10" fill="#ea580c" />
-            <!-- Head & 90s headband -->
-            <rect x="56" y="84" width="16" height="18" fill="#fdba74" />
-            <rect x="56" y="82" width="16" height="5" fill="#18181b" />
-            <rect x="54" y="87" width="18" height="4" fill="#ef4444" />
-            <rect x="48" y="89" width="6" height="3" fill="#ef4444" />
-            <rect x="68" y="92" width="3" height="3" fill="#121214" />
-            <!-- Wooden Danda Stick -->
-            <rect x="72" y="107" width="24" height="4" fill="#d97706" />
-            <rect x="92" y="106" width="6" height="6" fill="#fbbf24" />
-          </g>
-
-          <!-- Floating ₹1 Orange Ice-Stick Powerup -->
-          <g class="wb-preview-icestick">
-            <rect x="148" y="72" width="18" height="18" fill="#facc15" opacity="0.16" />
-            <rect x="153" y="70" width="8" height="15" fill="#fb923c" />
-            <rect x="155" y="72" width="3" height="10" fill="#fed7aa" />
-            <rect x="156" y="85" width="2" height="7" fill="#fde68a" />
-          </g>
-
-          <!-- Collectible glass marbles -->
-          <rect x="116" y="122" width="6" height="6" fill="#4ade80" />
-          <rect x="117" y="123" width="2" height="2" fill="#ffffff" />
-          <rect x="134" y="114" width="6" height="6" fill="#38bdf8" />
-          <rect x="135" y="115" width="2" height="2" fill="#ffffff" />
-
-          <!-- Rogue Scroll Bots -->
-          <g class="wb-preview-bot-1">
-            <rect x="196" y="100" width="24" height="28" fill="#27272a" stroke="#f87171" stroke-width="1.5" />
-            <rect x="200" y="104" width="16" height="14" fill="#121214" />
-            <rect x="203" y="108" width="4" height="4" fill="#f87171" />
-            <rect x="209" y="108" width="4" height="4" fill="#f87171" />
-            <rect x="202" y="114" width="12" height="2" fill="#a1a1aa" />
-            <rect x="215" y="96" width="7" height="7" fill="#ef4444" />
-          </g>
-
-          <!-- Giant Notification Bell Boss Silhouette -->
-          <g class="wb-preview-bell-boss">
-            <rect x="244" y="58" width="36" height="36" fill="#f87171" opacity="0.12" />
-            <rect x="252" y="64" width="20" height="4" fill="#facc15" />
-            <rect x="248" y="68" width="28" height="18" fill="#eab308" stroke="#121214" stroke-width="1.5" />
-            <rect x="244" y="84" width="36" height="5" fill="#facc15" />
-            <rect x="258" y="89" width="8" height="5" fill="#f87171" />
-            <rect x="253" y="74" width="5" height="4" fill="#ef4444" />
-            <rect x="266" y="74" width="5" height="4" fill="#ef4444" />
-            <rect x="272" y="60" width="10" height="10" fill="#ef4444" />
-          </g>
-        </svg>
-      </div>
+        <figcaption class="wb-hero-frame-caption">
+          <span>CHALK LANE · GOLDEN HOUR</span>
+          <span class="wb-hero-frame-stamp">GULLY KID ’98</span>
+        </figcaption>
+      </figure>
     `;
   }
 
@@ -636,75 +568,94 @@ export class HomeWorkbench {
         data-game-card-id="${escapeHtml(game.id)}"
         style="--game-accent: ${escapeHtml(game.accentColor)};"
       >
-        <div class="wb-card-head">
-          <div class="wb-card-identity">
-            <div class="wb-card-emblem">${renderGameEmblemSvg(game.id, 44)}</div>
-            <div class="wb-card-titles">
-              <div class="wb-card-title-row">
-                <h3 class="wb-game-title">${escapeHtml(game.title)}</h3>
-                <span class="wb-game-alias">${escapeHtml(game.localAlias)}</span>
-              </div>
-              <div class="wb-card-badges">
-                <span class="wb-cat-pill">${escapeHtml(game.categoryLabel)}</span>
-                <span class="wb-plays-pill" data-testid="card-plays-${escapeHtml(game.id)}">${playsCount} ${
-                  playsCount === 1 ? 'play' : 'plays'
-                }</span>
-                <span class="wb-best-pill" data-testid="record-${escapeHtml(game.id)}">${escapeHtml(bestLabel)}</span>
+        <div class="wb-card-banner" data-testid="card-banner-${escapeHtml(game.id)}">
+          ${renderVillageSceneFallbackSvg('wb-artwork-fallback wb-card-artwork-fallback')}
+          <img
+            class="wb-card-artwork-img"
+            src="${escapeHtml(getCardArtworkPath(game.id))}"
+            alt="${escapeHtml(game.artworkAlt)}"
+            loading="eager"
+            decoding="async"
+          />
+          <div class="wb-card-banner-scrim" aria-hidden="true"></div>
+          <div class="wb-card-banner-overlay-top">
+            <span class="wb-plays-pill wb-plays-pill--overlay" data-testid="card-plays-${escapeHtml(game.id)}">${playsCount} ${
+              playsCount === 1 ? 'play' : 'plays'
+            }</span>
+            <div class="wb-card-banner-controls">
+              <kbd class="keycap-badge wb-banner-keycap" title="Shortcut ${game.shortcutKey}">${game.shortcutKey}</kbd>
+              <button
+                type="button"
+                class="wb-fav-btn wb-fav-btn--overlay ${isFav ? 'wb-fav-btn--active' : ''}"
+                data-testid="fav-btn-${escapeHtml(game.id)}"
+                data-fav-game="${escapeHtml(game.id)}"
+                aria-pressed="${isFav ? 'true' : 'false'}"
+                aria-label="${isFav ? `Unfavorite ${game.title}` : `Favorite ${game.title}`}"
+                title="${isFav ? 'Remove from Favorites' : 'Save to Favorites'}"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="wb-card-banner-overlay-bottom">
+            <span class="wb-card-banner-caption">${escapeHtml(game.artworkCaption)}</span>
+          </div>
+        </div>
+
+        <div class="wb-card-body">
+          <div class="wb-card-head">
+            <div class="wb-card-identity">
+              <div class="wb-card-emblem">${renderGameEmblemSvg(game.id, 44)}</div>
+              <div class="wb-card-titles">
+                <div class="wb-card-title-row">
+                  <h3 class="wb-game-title">${escapeHtml(game.title)}</h3>
+                  <span class="wb-game-alias">${escapeHtml(game.localAlias)}</span>
+                </div>
+                <div class="wb-card-badges">
+                  <span class="wb-cat-pill">${escapeHtml(game.categoryLabel)}</span>
+                  <span class="wb-best-pill" data-testid="record-${escapeHtml(game.id)}">${escapeHtml(bestLabel)}</span>
+                </div>
               </div>
             </div>
           </div>
-          <div class="wb-card-head-right">
-            <kbd class="keycap-badge" title="Shortcut ${game.shortcutKey}">${game.shortcutKey}</kbd>
+
+          <div class="wb-memory-box">
+            <span class="wb-memory-kicker">90s Real-World Memory</span>
+            <p class="wb-memory-text">${escapeHtml(game.memoryLine)}</p>
+          </div>
+
+          <div class="wb-howto-block">
+            <span class="wb-howto-kicker">How It Works</span>
+            <div class="wb-steps">${stepsHtml}</div>
+          </div>
+
+          <div class="wb-card-controls">${pillsHtml}</div>
+
+          <div class="wb-card-actions">
             <button
               type="button"
-              class="wb-fav-btn ${isFav ? 'wb-fav-btn--active' : ''}"
-              data-testid="fav-btn-${escapeHtml(game.id)}"
-              data-fav-game="${escapeHtml(game.id)}"
-              aria-pressed="${isFav ? 'true' : 'false'}"
-              aria-label="${isFav ? `Unfavorite ${game.title}` : `Favorite ${game.title}`}"
-              title="${isFav ? 'Remove from Favorites' : 'Save to Favorites'}"
+              class="wb-btn-gold wb-play-btn"
+              data-testid="play-game-${escapeHtml(game.id)}"
+              data-play-game="${escapeHtml(game.id)}"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-              </svg>
+              Play Now
+            </button>
+            <button
+              type="button"
+              class="wb-btn-ghost wb-details-btn"
+              data-testid="details-btn-${escapeHtml(game.id)}"
+              data-details-game="${escapeHtml(game.id)}"
+              aria-expanded="${isExpanded ? 'true' : 'false'}"
+            >
+              ${detailsLabel}
+              <span class="wb-chevron ${isExpanded ? 'wb-chevron--up' : ''}" aria-hidden="true">▾</span>
             </button>
           </div>
+
+          ${detailsDrawer}
         </div>
-
-        <div class="wb-memory-box">
-          <span class="wb-memory-kicker">90s Real-World Memory</span>
-          <p class="wb-memory-text">${escapeHtml(game.memoryLine)}</p>
-        </div>
-
-        <div class="wb-howto-block">
-          <span class="wb-howto-kicker">How It Works</span>
-          <div class="wb-steps">${stepsHtml}</div>
-        </div>
-
-        <div class="wb-card-controls">${pillsHtml}</div>
-
-        <div class="wb-card-actions">
-          <button
-            type="button"
-            class="wb-btn-gold wb-play-btn"
-            data-testid="play-game-${escapeHtml(game.id)}"
-            data-play-game="${escapeHtml(game.id)}"
-          >
-            Play Now
-          </button>
-          <button
-            type="button"
-            class="wb-btn-ghost wb-details-btn"
-            data-testid="details-btn-${escapeHtml(game.id)}"
-            data-details-game="${escapeHtml(game.id)}"
-            aria-expanded="${isExpanded ? 'true' : 'false'}"
-          >
-            ${detailsLabel}
-            <span class="wb-chevron ${isExpanded ? 'wb-chevron--up' : ''}" aria-hidden="true">▾</span>
-          </button>
-        </div>
-
-        ${detailsDrawer}
       </article>
     `;
   }
@@ -901,6 +852,17 @@ export class HomeWorkbench {
               <span>Search games or chapters...</span>
             </span>
             <kbd class="keycap-badge">Ctrl K</kbd>
+          </button>
+
+          <button
+            type="button"
+            class="wb-replay-btn"
+            data-testid="replay-intro-btn"
+            aria-label="Replay 90s Story"
+            title="Replay the 3-beat 1998 village opening story"
+          >
+            <span aria-hidden="true">📖</span>
+            <span class="wb-replay-text">Replay 90s Story</span>
           </button>
 
           <span class="wb-trust-pill" data-testid="topbar-trust-cue">Zero Login · Local Progress</span>
@@ -1128,6 +1090,28 @@ export class HomeWorkbench {
       .querySelector('[data-testid="ambience-btn"]')
       ?.addEventListener('click', () => {
         this.callbacks.onToggleAmbience?.();
+      });
+
+    this.container
+      .querySelector('[data-testid="replay-intro-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onReplayIntro?.();
+      });
+
+    this.container
+      .querySelectorAll<HTMLImageElement>('.wb-hero-artwork-img, .wb-card-artwork-img')
+      .forEach((img) => {
+        const showFallback = (): void => {
+          img.style.display = 'none';
+          img.closest('.wb-hero-frame-media, .wb-card-banner')?.classList.add(
+            'wb-artwork--fallback',
+          );
+        };
+        img.addEventListener('error', showFallback);
+        if (img.complete && img.naturalWidth === 0) {
+          showFallback();
+        }
       });
 
     this.container

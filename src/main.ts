@@ -16,6 +16,7 @@ import {
 } from './hub/gameCatalog';
 import { HomeWorkbench, type LaunchSource } from './hub/HomeWorkbench';
 import { createNostalgiaBackdrop } from './hub/NostalgiaBackdrop';
+import { OpeningStoryModal } from './hub/OpeningStoryModal';
 import { escapeHtml } from './ui/ComicDialogue';
 import { CommandPalette, type CommandPaletteAction } from './ui/CommandPalette';
 import { MarbleLockerModal } from './ui/MarbleLockerModal';
@@ -106,6 +107,16 @@ function boot(): void {
   let playStageEl: HTMLDivElement | null = null;
   let gameStage: HTMLDivElement | null = null;
   let stageMuteBtn: HTMLButtonElement | null = null;
+  let openingStoryModal: OpeningStoryModal;
+
+  const closeOpeningStory = (): void => {
+    if (openingStoryModal.isOpen()) {
+      openingStoryModal.close(true);
+    } else if (!storage.load().introStorySeen) {
+      storage.markIntroStorySeen();
+    }
+    backdrop.setMood('6:15');
+  };
 
   const isLockerOpen = (): boolean =>
     lockerOpen || appRoot.querySelector('[data-testid="marble-locker-modal"]') !== null;
@@ -201,6 +212,7 @@ function boot(): void {
         onOpenLocker: openLocker,
         onToggleMute: toggleMute,
         onToggleAmbience: toggleAmbience,
+        onReplayIntro: () => openingStoryModal.open(0),
         onStoryMoodChange: (mood) => backdrop.setMood(mood.moodId, {
           id: mood.moodId,
           duskHue: mood.duskHue,
@@ -234,6 +246,7 @@ function boot(): void {
       return;
     }
 
+    closeOpeningStory();
     closeLocker(false);
     if (activeHome) {
       activeHome.destroy();
@@ -360,6 +373,37 @@ function boot(): void {
     analytics.trackEvent('home_game_launched', { gameId, source });
   };
 
+  openingStoryModal = new OpeningStoryModal(appRoot, storage, audio, {
+    onPlayStory: () => {
+      closeOpeningStory();
+      launchGame('gully-protocol', 'story', { startStage: 1 });
+    },
+    onExploreGames: () => {
+      closeOpeningStory();
+      showHome();
+      const target = appRoot.querySelector<HTMLElement>('[data-testid="wb-section-title"]');
+      if (target && typeof target.scrollIntoView === 'function') {
+        const reduced =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({
+          behavior: reduced ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      }
+    },
+    onSkipToStreet: () => {
+      closeOpeningStory();
+      showHome();
+    },
+    onToggleAmbience: () => toggleAmbience(),
+    onBeatChange: (beatIndex) => {
+      const moodId = beatIndex === 0 ? '4:30' : beatIndex === 1 ? '5:30' : '6:15';
+      backdrop.setMood(moodId);
+    },
+  });
+
   const buildPaletteActions = (): CommandPaletteAction[] => {
     const save = storage.load();
     const dateKey = getLocalDateKey();
@@ -449,6 +493,29 @@ function boot(): void {
           'theme',
         ],
         run: () => launchGame('gully-protocol', 'command_palette', { startStage: 3 }),
+      },
+      {
+        id: 'replay-intro',
+        title: 'Replay 90s Opening Story',
+        subtitle: 'Revisit the 3-beat 1998 golden-hour village story curtain',
+        category: 'Story Mode',
+        keywords: [
+          'replay',
+          'intro',
+          'opening',
+          'story',
+          'curtain',
+          '1998',
+          'village',
+          '90s',
+          'nostalgia',
+        ],
+        run: () => {
+          if (activeSession !== null) {
+            showHome();
+          }
+          openingStoryModal.open(0);
+        },
       },
     ];
 
@@ -597,6 +664,15 @@ function boot(): void {
         closeLocker(true);
         return;
       }
+      if (openingStoryModal.isOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        audio.playUiTap();
+        closeOpeningStory();
+        showHome();
+        return;
+      }
       if (activeSession !== null) {
         e.preventDefault();
         e.stopPropagation();
@@ -616,7 +692,7 @@ function boot(): void {
     }
 
     const onHome = activeHome !== null && activeSession === null;
-    if (!onHome || commandPalette.isOpen() || isLockerOpen()) {
+    if (!onHome || commandPalette.isOpen() || isLockerOpen() || openingStoryModal.isOpen()) {
       return;
     }
 
@@ -650,15 +726,19 @@ function boot(): void {
     livePulse.stopHeartbeat();
     audio.stopProtocolTheme?.();
     audio.stopEveningAmbience?.();
+    openingStoryModal.destroy();
     backdrop.destroy();
   };
   window.addEventListener('beforeunload', stopPulseOnUnload);
   window.addEventListener('pagehide', stopPulseOnUnload);
 
-  // Default Home Landing: always boot into HomeWorkbench (keep !tutorialSeen active inside Goli)
+  // Default Home Landing: boot into HomeWorkbench and launch 3-beat Opening Story Curtain on first visit
   showHome();
   void livePulse.pingVisit();
   livePulse.startHeartbeat();
+  if (!storage.load().introStorySeen) {
+    openingStoryModal.open(0);
+  }
 }
 
 boot();

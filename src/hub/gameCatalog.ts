@@ -5,6 +5,7 @@ import {
   type StreetGameModule,
 } from '../games/gameRegistry';
 import { RIVALS } from '../games/goli/rivals';
+import { getCardArtworkPath } from './villageArtwork';
 
 export const PHASE2_GAMES: StreetGameModule[] = [
   {
@@ -57,6 +58,9 @@ export interface WorkbenchGameSpec {
   categoryLabel: string;
   shortcutKey: '0' | '1' | '2' | '3' | '4';
   accentColor: string;
+  artworkPath: string;
+  artworkAlt: string;
+  artworkCaption: string;
   memoryLine: string;
   howItWorks: [WorkbenchGameStep, WorkbenchGameStep, WorkbenchGameStep];
   controlPills: string[];
@@ -72,6 +76,9 @@ export const PROTOCOL_WORKBENCH_GAME: WorkbenchGameSpec = {
   categoryLabel: 'Story Side-Scroller',
   shortcutKey: '0',
   accentColor: '#facc15',
+  artworkPath: getCardArtworkPath('gully-protocol'),
+  artworkAlt: '90s kids running down a golden-hour village street',
+  artworkCaption: '5:30 PM · Streetlight Run',
   memoryLine:
     '1998, 5:30 PM — no Wi-Fi, no battery warnings, just Gully Kid ’98 vs Rogue Scroll Bots until the 6:30 PM streetlights glowed.',
   howItWorks: [
@@ -109,6 +116,9 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
     categoryLabel: 'Aim & Flick',
     shortcutKey: '1',
     accentColor: '#facc15',
+    artworkPath: getCardArtworkPath('goli'),
+    artworkAlt: '90s kids aiming glass Goli marbles inside a golden-hour chalk circle',
+    artworkCaption: '4:15 PM · Chalk Ring',
     memoryLine:
       "4 PM chalk circles on warm asphalt — thumb-cocking glass kanches to knock your friend's Raja out of the ring.",
     howItWorks: [
@@ -144,6 +154,9 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
     categoryLabel: 'Action & Dodge',
     shortcutKey: '2',
     accentColor: '#fb923c',
+    artworkPath: getCardArtworkPath('lagori'),
+    artworkAlt: '90s kids stacking Seven Stones river slates in a sunlit village lane',
+    artworkCaption: '4:45 PM · River Slates',
     memoryLine:
       'Seven flat river slates stacked in the lane — one sharp throw to scatter them, then sprint and rebuild before getting pegged.',
     howItWorks: [
@@ -179,6 +192,9 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
     categoryLabel: 'Timing & Rhythm',
     shortcutKey: '3',
     accentColor: '#eab308',
+    artworkPath: getCardArtworkPath('gilli-danda'),
+    artworkAlt: '90s kids flipping and whacking a wooden Gilli Danda peg down a village lane',
+    artworkCaption: '5:15 PM · Dirt Pit',
     memoryLine:
       'Popping the tapered wooden peg out of a brick pit, juggling it mid-air, and whacking it past the compound gate.',
     howItWorks: [
@@ -214,6 +230,9 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
     categoryLabel: 'Arena Clash',
     shortcutKey: '4',
     accentColor: '#4ade80',
+    artworkPath: getCardArtworkPath('bambaram'),
+    artworkAlt: '90s kids spinning wooden Bambaram tops on packed village earth at dusk',
+    artworkCaption: '5:45 PM · Packed Earth',
     memoryLine:
       'Coiling cotton twine tight around a tamarind wood top, snapping it onto packed earth, and chipping rival tops out of the ring.',
     howItWorks: [
