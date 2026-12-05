@@ -463,8 +463,19 @@ export class GullyProtocolOverlay implements IGullyProtocolOverlay {
     let copied = false;
     if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
       try {
-        await nav.clipboard.writeText(shareText);
-        copied = true;
+        copied = await Promise.race([
+          nav.clipboard
+            .writeText(shareText)
+            .then(() => true)
+            .catch(() => false),
+          new Promise<boolean>((resolve) => {
+            if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+              window.setTimeout(() => resolve(false), 180);
+            } else {
+              resolve(false);
+            }
+          }),
+        ]);
       } catch {
         copied = false;
       }

@@ -104,7 +104,9 @@ async function assertMobileNineSixteenStage(page: Page): Promise<CanvasBox> {
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
-  const screenBox = await page.getByTestId('arcade-screen').boundingBox();
+  const screenEl = page.getByTestId('arcade-screen');
+  await expect(screenEl).not.toHaveClass(/arcade-screen--landscape/);
+  const screenBox = await screenEl.boundingBox();
   expect(screenBox).not.toBeNull();
   expect(Math.abs(screenBox!.width / screenBox!.height - 9 / 16)).toBeLessThan(0.02);
   expect(screenBox!.width).toBeLessThanOrEqual(390);
@@ -126,6 +128,64 @@ async function assertMobileNineSixteenStage(page: Page): Promise<CanvasBox> {
     .toBeGreaterThan(20);
 
   return canvasBox!;
+}
+
+async function assertProtocolLandscapeStage(page: Page): Promise<CanvasBox> {
+  await assertNoHorizontalOverflow(page);
+  await assertTouchActionNoneOnStageAndCanvas(page);
+
+  await expect(page.getByTestId('arcade-screen')).toHaveClass(/arcade-screen--landscape/);
+
+  const canvas = page.getByTestId('game-canvas');
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveAttribute('width', '640');
+  await expect(canvas).toHaveAttribute('height', '360');
+
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+  expect(Math.abs(canvasBox!.width / canvasBox!.height - 16 / 9)).toBeLessThan(0.08);
+
+  return canvasBox!;
+}
+
+async function assertProtocolTouchControls(page: Page): Promise<{
+  jumpBtn: Locator;
+  smashBtn: Locator;
+  jumpBox: CanvasBox;
+  smashBox: CanvasBox;
+}> {
+  const jumpBtn = page.getByTestId('gp-btn-jump');
+  const smashBtn = page.getByTestId('gp-btn-smash');
+  await expect(jumpBtn).toBeVisible();
+  await expect(smashBtn).toBeVisible();
+
+  const touchActions = await page.evaluate(() => {
+    const j = document.querySelector('[data-testid="gp-btn-jump"]');
+    const s = document.querySelector('[data-testid="gp-btn-smash"]');
+    return {
+      jump: j ? getComputedStyle(j).touchAction : null,
+      smash: s ? getComputedStyle(s).touchAction : null,
+    };
+  });
+  expect(touchActions.jump).toBe('none');
+  expect(touchActions.smash).toBe('none');
+
+  const jumpBox = await jumpBtn.boundingBox();
+  const smashBox = await smashBtn.boundingBox();
+  expect(jumpBox).not.toBeNull();
+  expect(smashBox).not.toBeNull();
+  return {
+    jumpBtn,
+    smashBtn,
+    jumpBox: jumpBox!,
+    smashBox: smashBox!,
+  };
+}
+
+function parseProtocolTimerSeconds(text: string): number {
+  const match = /(\d{2}):(\d{2})\.(\d)/.exec(text.trim());
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]) + Number(match[3]) * 0.1;
 }
 
 async function getCanvasPixelStats(
@@ -420,7 +480,7 @@ async function waitForGilliStrikeRingAndSmash(
     .toBe(true);
 }
 
-test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Recent reload persistence, Command Palette, shortcuts 1-4 & Locker', async ({
+test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Episodes, frosted panels, 4 cards, Favorites/Recent persistence, Command Palette, shortcuts 1-4 & Locker', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
@@ -433,7 +493,7 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
   await expect(page.getByTestId('game-canvas')).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
 
-  // Verify 3-column layout geometry & Dark Charcoal + Gold palette (#121214 / #18181b / #facc15)
+  // Verify 3-column layout geometry & Dark Charcoal + Gold palette (#121214 / frosted #18181b / #facc15)
   const leftRail = page.locator('.wb-rail-left');
   const workspace = page.locator('.wb-workspace');
   const rightRail = page.locator('.wb-rail-right');
@@ -457,16 +517,23 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
   const backdrop = page.getByTestId('nostalgia-backdrop');
   await expect(backdrop).toBeVisible();
   await expect(backdrop).toHaveAttribute('data-paused', 'false');
+  await expect(backdrop).toHaveAttribute('data-mood', '6:15');
 
   const colors = await page.evaluate(() => {
     const bodyBg = getComputedStyle(document.body).backgroundColor;
     const rail = document.querySelector('.wb-rail-left');
+    const gameCard = document.querySelector('.wb-game-card');
+    const sideCard = document.querySelector('.wb-side-card.wb-pocket-card');
     const bgEl = document.querySelector('[data-testid="nostalgia-backdrop"]');
     const cta = document.querySelector('[data-testid="play-game-goli"]');
     return {
       bodyBg,
       railBg: rail ? getComputedStyle(rail).backgroundColor : null,
       railBlur: rail ? getComputedStyle(rail).backdropFilter : null,
+      cardBg: gameCard ? getComputedStyle(gameCard).backgroundColor : null,
+      cardBlur: gameCard ? getComputedStyle(gameCard).backdropFilter : null,
+      sideCardBg: sideCard ? getComputedStyle(sideCard).backgroundColor : null,
+      sideCardBlur: sideCard ? getComputedStyle(sideCard).backdropFilter : null,
       bgPointerEvents: bgEl ? getComputedStyle(bgEl).pointerEvents : null,
       bgZIndex: bgEl ? getComputedStyle(bgEl).zIndex : null,
       ctaBg: cta ? getComputedStyle(cta).backgroundColor : null,
@@ -474,27 +541,54 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
     };
   });
   expect(colors.bodyBg).toBe('rgb(18, 18, 20)');
-  expect(colors.railBg).toBe('rgba(24, 24, 27, 0.86)');
+  expect(colors.railBg).toBe('rgba(24, 24, 27, 0.88)');
   expect(colors.railBlur).toContain('blur(');
+  expect(colors.cardBg).toBe('rgba(24, 24, 27, 0.88)');
+  expect(colors.cardBlur).toContain('blur(');
+  expect(colors.sideCardBg).toBe('rgba(24, 24, 27, 0.88)');
+  expect(colors.sideCardBlur).toContain('blur(');
   expect(colors.bgPointerEvents).toBe('none');
   expect(colors.bgZIndex).toBe('0');
   expect(colors.ctaBg).toBe('rgb(250, 204, 21)');
   expect(colors.ctaColor).toBe('rgb(18, 18, 20)');
 
-  // Verify Live Gully Pulse Strip & "4:30 PM: Life Before Wi-Fi" 90s Story + mood shift + share
+  // Verify Topbar & Live Gully Pulse Strip
+  await expect(page.getByTestId('topbar-brand')).toBeVisible();
+  await expect(page.getByTestId('cmd-palette-trigger')).toBeVisible();
+  await expect(page.getByTestId('topbar-trust-cue')).toBeVisible();
+  await expect(page.getByTestId('quick-protocol')).toBeVisible();
   await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
+  await expect(page.getByTestId('live-pulse-minutes-saved')).toBeVisible();
+  await expect(page.locator('[data-pulse-field="minutesSaved"]')).toBeVisible();
   await expect(page.getByTestId('live-pulse-source')).toBeVisible();
+
+  // Verify Mustache-Style 1998 Hero, 3 Episodes, mood shift, dusk ambience & gang share
   const storySection = page.getByTestId('ninety-story-section');
   await expect(storySection).toBeVisible();
   await expect(storySection).toContainText('4:30 PM: Life Before Wi-Fi');
+  await expect(storySection).toContainText('GULLY PROTOCOL: 1998');
+  await expect(page.getByTestId('protocol-hero')).toBeVisible();
+  await expect(page.getByTestId('protocol-preview-scene')).toBeVisible();
+  await expect(page.getByTestId('play-protocol-hero-btn')).toContainText('PLAY THE 2-MIN STORY ▶');
   await expect(page.getByTestId('golden-days-quote')).toBeVisible();
-  for (const id of GAME_IDS) {
-    await expect(page.getByTestId(`story-play-${id}`)).toBeVisible();
-  }
+  await expect(page.getByTestId('story-episodes')).toBeVisible();
   await expect(page.getByTestId('lifestyle-cards').locator('.wb-lifestyle-card')).toHaveCount(3);
 
-  await page.getByTestId('story-chapter-bambaram').hover();
-  await expect(backdrop).toHaveAttribute('data-mood', '5:45');
+  const episodeMoods: Array<{ stage: 1 | 2 | 3; mood: string }> = [
+    { stage: 1, mood: '4:30' },
+    { stage: 2, mood: '5:30' },
+    { stage: 3, mood: '6:15' },
+  ];
+  for (const { stage, mood } of episodeMoods) {
+    const ep = page.getByTestId(`story-episode-${stage}`);
+    await expect(ep).toBeVisible();
+    await expect(ep).toHaveAttribute('data-episode-stage', String(stage));
+    await expect(ep).toHaveAttribute('data-story-mood', mood);
+    await expect(page.getByTestId(`episode-jump-${stage}`)).toBeVisible();
+    await ep.hover();
+    await expect(backdrop).toHaveAttribute('data-mood', mood);
+    await expect(page.getByTestId(`episode-tip-${stage}`)).toBeVisible();
+  }
 
   const ambienceBtn = page.getByTestId('ambience-btn');
   await expect(ambienceBtn).toHaveAttribute('aria-pressed', 'false');
@@ -505,12 +599,23 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
 
   await page.getByTestId('story-share-btn').click();
   await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
+  await page.getByTestId('share-gang-btn').click();
+  await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
 
-  // Wait for right-rail Live Top Scores to populate before capturing desktop workbench
+  // Wait for right-rail Live Top Scores to populate before capturing Story Hero & Workbench screenshots
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
   await expect(page.getByTestId('hub-coins')).toContainText('60');
   await expect(page.getByTestId('hub-streak')).toContainText('0');
+
+  await page.getByTestId('story-episode-2').hover();
+  await page.waitForTimeout(220);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${ARTIFACT_DIR}/story-hero-desktop.png` });
+
+  await page.getByTestId('wb-section-title').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(120);
   await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-desktop.png` });
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   // All 4 game cards render 90s Memory line, 3-step How It Works, Favorite toggle & gold Play Now CTA
   for (const id of GAME_IDS) {
@@ -575,6 +680,10 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
 
   await page.keyboard.press('Control+k');
   await expect(palette).toBeVisible();
+  await searchInput.fill('protocol');
+  await expect(page.getByTestId('palette-action-game-gully-protocol')).toBeVisible();
+  await expect(page.getByTestId('palette-action-game-lagori')).toHaveCount(0);
+
   await searchInput.fill('lagori');
   await expect(page.getByTestId('palette-action-game-lagori')).toBeVisible();
   await expect(page.getByTestId('palette-action-game-bambaram')).toHaveCount(0);
@@ -582,6 +691,7 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
 
   await expect(palette).toBeHidden();
   await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await expect(page.getByTestId('stage-title')).toContainText('Seven Stones');
   await expect(backdrop).toHaveAttribute('data-paused', 'true');
 
@@ -691,6 +801,156 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
   assertNoErrors();
 });
 
+test('Desktop (1280x800): GULLY PROTOCOL 1998 launch via Hero, Ep 2/3 Jump In, Command Palette & Shortcut 0, 16:9 stage, Sugar Rush & Home return', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const workbench = page.getByTestId('home-workbench');
+  const backdrop = page.getByTestId('nostalgia-backdrop');
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+
+  // 1. Launch Stage 1 via "PLAY THE 2-MIN STORY ▶" Hero CTA
+  await page.getByTestId('play-protocol-hero-btn').click();
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
+  await expect(page.getByTestId('stage-title')).toContainText('Gully Protocol: 1998');
+  const stage1CanvasBox = await assertProtocolLandscapeStage(page);
+  expect(stage1CanvasBox.width).toBeGreaterThan(500);
+
+  await expect(page.getByTestId('gp-hud-stage')).toContainText('EP 1 · 4:30 PM');
+  await expect(page.getByTestId('gp-hud-hearts')).toHaveText('♥♥♥');
+  await expect(page.getByTestId('gp-hud-score')).toContainText('SCORE 0');
+  await expect(page.getByTestId('gp-hud-timer')).toHaveText('00:00.0');
+
+  const introCard = page.getByTestId('gp-intro-card');
+  const introSkip = page.getByTestId('gp-intro-skip');
+  await expect(introCard).toBeVisible();
+  await expect(introSkip).toBeVisible();
+  await introSkip.click();
+  await expect(introCard).toBeHidden();
+
+  await assertProtocolTouchControls(page);
+
+  const canvas = page.getByTestId('game-canvas');
+  await expect
+    .poll(async () => {
+      const stats = await getCanvasPixelStats(canvas);
+      return stats.nonBgPixels > 20 && stats.distinctColors > 5;
+    })
+    .toBe(true);
+
+  await expect
+    .poll(async () => {
+      const timerText = (await page.getByTestId('gp-hud-timer').textContent()) ?? '00:00.0';
+      return parseProtocolTimerSeconds(timerText);
+    })
+    .toBeGreaterThanOrEqual(1.3);
+
+  await expect(page.getByTestId('gp-hud-score')).not.toHaveText('SCORE 0', { timeout: 6_000 });
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('KeyX');
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/gully-protocol-stage1.png` });
+
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+  await assertNoHorizontalOverflow(page);
+
+  // 2. Launch Stage 2 directly from Episode 2 "Jump In →" (intro bypassed + ₹1 Orange Ice-Stick Sugar Rush)
+  await page.getByTestId('episode-jump-2').click();
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
+  await expect(page.getByTestId('stage-title')).toContainText('Ep 2: Bazaar Street');
+  await expect(page.getByTestId('gp-intro-card')).toHaveCount(0);
+  await assertProtocolLandscapeStage(page);
+  await expect(page.getByTestId('gp-hud-stage')).toContainText('EP 2 · 5:30 PM');
+
+  // Smash the early Bazaar Scroll Bot at ~1.45s, then jump at ~2.00s to catch the ₹1 Orange Ice-Stick on descent
+  await expect
+    .poll(
+      async () => {
+        const timerText = (await page.getByTestId('gp-hud-timer').textContent()) ?? '00:00.0';
+        return parseProtocolTimerSeconds(timerText);
+      },
+      { timeout: 6_000, intervals: [25] },
+    )
+    .toBeGreaterThanOrEqual(1.45);
+  await page.keyboard.press('KeyX');
+
+  await expect
+    .poll(
+      async () => {
+        const timerText = (await page.getByTestId('gp-hud-timer').textContent()) ?? '00:00.0';
+        return parseProtocolTimerSeconds(timerText);
+      },
+      { timeout: 6_000, intervals: [25] },
+    )
+    .toBeGreaterThanOrEqual(2.0);
+  await page.keyboard.press('Space');
+
+  await expect(page.getByTestId('gp-hud-score')).toContainText(/RUSH \d\.\ds/, {
+    timeout: 6_000,
+  });
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/gully-protocol-stage2-sugarrush.png` });
+
+  await page.keyboard.press('Escape');
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+  await assertNoHorizontalOverflow(page);
+
+  // 3. Launch Stage 3 directly from Episode 3 "Jump In →" (intro bypassed)
+  await page.getByTestId('episode-jump-3').click();
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
+  await expect(page.getByTestId('stage-title')).toContainText('Ep 3: Streetlight Curfew');
+  await expect(page.getByTestId('gp-intro-card')).toHaveCount(0);
+  await assertProtocolLandscapeStage(page);
+  await expect(page.getByTestId('gp-hud-stage')).toContainText('EP 3 · 6:15 PM');
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+
+  // 4. Command Palette filter 'protocol' -> Enter launches Gully Protocol
+  await page.keyboard.press('Control+k');
+  const palette = page.getByTestId('command-palette');
+  await expect(palette).toBeVisible();
+  const searchInput = page.getByTestId('palette-search-input');
+  await searchInput.fill('protocol');
+  await expect(page.getByTestId('palette-action-game-gully-protocol')).toBeVisible();
+  await expect(page.getByTestId('palette-action-game-lagori')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(palette).toBeHidden();
+  await expect(page.getByTestId('gp-intro-card')).toBeVisible();
+  await assertProtocolLandscapeStage(page);
+  await page.keyboard.press('Escape');
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+
+  // 5. Shortcut '0' launches Gully Protocol cleanly
+  await page.keyboard.press('0');
+  await expect(page.getByTestId('gp-intro-card')).toBeVisible();
+  await assertProtocolLandscapeStage(page);
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+
+  const events = await getAnalyticsEvents(page);
+  expect(
+    events.some((e) => e.name === 'game_started' && e.props.gameId === 'gully-protocol'),
+  ).toBe(true);
+  expect(
+    events.some(
+      (e) => e.name === 'home_game_launched' && e.props.gameId === 'gully-protocol',
+    ),
+  ).toBe(true);
+
+  assertNoErrors();
+});
+
 test('Desktop (1280x800): Goli first-visit flick, Rival #1 turn loop, Endless Gully Streak, leaderboard submit & Home return', async ({
   page,
 }) => {
@@ -704,6 +964,7 @@ test('Desktop (1280x800): Goli first-visit flick, Rival #1 turn loop, Endless Gu
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
   await expect(page.getByTestId('stage-home-btn')).toContainText('Home');
@@ -856,6 +1117,7 @@ test('Desktop (1280x800): Goli Daily Street Challenge fairness lock, determinist
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
   await expect(page.getByTestId('hud-score')).toContainText(puzzle.title);
@@ -948,6 +1210,7 @@ test('Desktop (1280x800): Seven Stones (Lagori) launch, tower shatter, restack d
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
@@ -990,7 +1253,7 @@ test('Desktop (1280x800): Seven Stones (Lagori) launch, tower shatter, restack d
   await page.getByTestId('hud-restart-btn').click();
   await expect(page.getByTestId('hud-score')).toContainText('3 THROWS');
 
-  await page.getByTestId('hud-back-btn').click();
+  await page.getByTestId('stage-home-btn').click();
   await expect(page.getByTestId('home-workbench')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
@@ -1008,6 +1271,7 @@ test('Desktop (1280x800): Gilli Danda launch, flip & smash flight, HUD updates &
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
@@ -1033,7 +1297,7 @@ test('Desktop (1280x800): Gilli Danda launch, flip & smash flight, HUD updates &
   await page.waitForTimeout(160);
   await page.screenshot({ path: `${ARTIFACT_DIR}/gilli-danda-gameplay.png` });
 
-  await page.getByTestId('hud-back-btn').click();
+  await page.getByTestId('stage-home-btn').click();
   await expect(page.getByTestId('home-workbench')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
@@ -1051,6 +1315,7 @@ test('Desktop (1280x800): Bambaram launch, whip tension launch, steer, Nail Bash
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await expect(page.getByTestId('arcade-screen')).not.toHaveClass(/arcade-screen--landscape/);
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
@@ -1099,14 +1364,14 @@ test('Desktop (1280x800): Bambaram launch, whip tension launch, steer, Nail Bash
     expect(Number(rpmAfterMatch[1])).toBeLessThanOrEqual(rpmBefore - 3);
   }
 
-  await page.getByTestId('hud-back-btn').click();
+  await page.getByTestId('stage-home-btn').click();
   await expect(page.getByTestId('home-workbench')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   assertNoErrors();
 });
 
-test('Mobile (390x844): Workbench zero overflow, all 4 games exact 9:16 geometry, touch-action: none, real input & Home return', async ({
+test('Mobile (390x844): Story Hero & 3 Episodes, zero overflow, Gully Protocol 16:9 + touch buttons, all 4 street games exact 9:16 geometry & Home return', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
@@ -1114,10 +1379,26 @@ test('Mobile (390x844): Workbench zero overflow, all 4 games exact 9:16 geometry
   await page.goto('/');
 
   const workbench = page.getByTestId('home-workbench');
+  const backdrop = page.getByTestId('nostalgia-backdrop');
   await expect(workbench).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
-  // Verify all 4 cards + mobile categories toggle fit within 390px cleanly
+  // Verify Story Hero, 3 Episode cards, Live Pulse & 4 Street Game cards fit cleanly within 390px
+  await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
+  await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
+  await expect(page.getByTestId('live-pulse-minutes-saved')).toBeVisible();
+  await expect(page.getByTestId('ninety-story-section')).toBeVisible();
+  await expect(page.getByTestId('protocol-hero')).toBeVisible();
+  await expect(page.getByTestId('protocol-preview-scene')).toBeVisible();
+  await expect(page.getByTestId('play-protocol-hero-btn')).toBeVisible();
+  await expect(page.getByTestId('story-episodes')).toBeVisible();
+  for (const stage of [1, 2, 3] as const) {
+    const ep = page.getByTestId(`story-episode-${stage}`);
+    await expect(ep).toBeVisible();
+    const epBox = await ep.boundingBox();
+    expect(epBox).not.toBeNull();
+    expect(epBox!.x + epBox!.width).toBeLessThanOrEqual(390.5);
+  }
   for (const id of GAME_IDS) {
     const card = page.getByTestId(`game-card-${id}`);
     await expect(card).toBeVisible();
@@ -1125,23 +1406,65 @@ test('Mobile (390x844): Workbench zero overflow, all 4 games exact 9:16 geometry
     expect(cardBox).not.toBeNull();
     expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390.5);
   }
-  await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
-  await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
-  await expect(page.getByTestId('ninety-story-section')).toBeVisible();
-  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'false');
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
   await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-mobile.png` });
 
+  // Tap Episode 2 card to verify mood shift + tip reveal on mobile, then capture Story Hero mobile screenshot
+  await page.getByTestId('story-episode-2').locator('.wb-episode-title').click();
+  await expect(backdrop).toHaveAttribute('data-mood', '5:30');
+  await expect(page.getByTestId('episode-tip-2')).toBeVisible();
+  await page.getByTestId('ninety-story-section').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/story-hero-mobile.png` });
+
+  // 0. GULLY PROTOCOL: 1998 on Mobile 390x844 (16:9 canvas + JUMP/SMASH touch buttons below canvas)
+  await page.getByTestId('play-protocol-hero-btn').click();
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
+  const gpCanvasBox = await assertProtocolLandscapeStage(page);
+  expect(gpCanvasBox.width).toBeLessThanOrEqual(390);
+  expect(gpCanvasBox.height).toBeLessThanOrEqual(844);
+
+  await expect(page.getByTestId('gp-intro-card')).toBeVisible();
+  await page.getByTestId('gp-intro-skip').click();
+  await expect(page.getByTestId('gp-intro-card')).toBeHidden();
+
+  const { jumpBtn, smashBtn, jumpBox, smashBox } = await assertProtocolTouchControls(page);
+  expect(jumpBox.x).toBeGreaterThanOrEqual(0);
+  expect(smashBox.x + smashBox.width).toBeLessThanOrEqual(390.5);
+  expect(jumpBox.x + jumpBox.width).toBeLessThanOrEqual(smashBox.x + 1);
+  expect(jumpBox.y).toBeGreaterThanOrEqual(gpCanvasBox.y + gpCanvasBox.height - 2);
+  expect(smashBox.y).toBeGreaterThanOrEqual(gpCanvasBox.y + gpCanvasBox.height - 2);
+  expect(jumpBox.y + jumpBox.height).toBeLessThanOrEqual(844);
+  expect(smashBox.y + smashBox.height).toBeLessThanOrEqual(844);
+
+  const gpCanvas = page.getByTestId('game-canvas');
+  await expect
+    .poll(async () => (await getCanvasPixelStats(gpCanvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  await jumpBtn.click();
+  await page.waitForTimeout(90);
+  await smashBtn.click();
+  await expect(page.getByTestId('gp-hud-timer')).not.toHaveText('00:00.0');
+  await page.waitForTimeout(100);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/gully-protocol-mobile.png` });
+
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+  await assertNoHorizontalOverflow(page);
+
   // 1. Goli on Mobile 390x844
   await page.getByTestId('play-game-goli').click();
-  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'true');
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
   const goliBox = await assertMobileNineSixteenStage(page);
   await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
   await performCanvasSlingshot(page, goliBox, vec2(180, 515), vec2(215, 590));
   await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 1');
   await page.getByTestId('stage-home-btn').click();
   await expect(workbench).toBeVisible();
-  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'false');
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
   await assertNoHorizontalOverflow(page);
 
   // 2. Lagori on Mobile 390x844

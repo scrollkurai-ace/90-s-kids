@@ -1361,17 +1361,24 @@ export class HomeWorkbench {
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        await navigator.share({
-          title: 'GULLY LEGENDS: 90s Street Arcade',
-          text: shareText,
-          url: liveUrl,
-        });
-        this.showToast('Shared! See your 90s gang in the lane.');
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        const shareResult = await Promise.race([
+          navigator
+            .share({
+              title: 'GULLY LEGENDS: 90s Street Arcade',
+              text: shareText,
+              url: liveUrl,
+            })
+            .then(() => 'shared' as const),
+          new Promise<'timeout'>((resolve) => {
+            window.setTimeout(() => resolve('timeout'), 4000);
+          }),
+        ]);
+        if (shareResult === 'shared') {
+          this.showToast('Shared! See your 90s gang in the lane.');
           return;
         }
+      } catch {
+        // Fall through to clipboard copy fallback cleanly
       }
     }
 
@@ -1515,8 +1522,15 @@ export class HomeWorkbench {
     let copied = false;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(text);
-        copied = true;
+        copied = await Promise.race([
+          navigator.clipboard
+            .writeText(text)
+            .then(() => true)
+            .catch(() => false),
+          new Promise<boolean>((resolve) => {
+            window.setTimeout(() => resolve(false), 180);
+          }),
+        ]);
       }
     } catch {
       copied = false;
@@ -1538,11 +1552,7 @@ export class HomeWorkbench {
       textarea.remove();
     }
 
-    this.showToast(
-      copied
-        ? 'Copied! Send it to your childhood gang'
-        : 'Copied! Send it to your childhood gang',
-    );
+    this.showToast('Copied! Send it to your childhood gang');
   }
 
   private showToast(message: string): void {
