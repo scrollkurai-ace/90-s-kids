@@ -1,51 +1,371 @@
+import type { SaveData, StreetGameId } from '../engine/types';
+import { BAMBARAM_GAME_MODULE } from '../games/bambaram/index';
 import type { StreetGameModule } from '../games/gameRegistry';
+import { GILLI_DANDA_GAME_MODULE } from '../games/gilli-danda/index';
+import { GOLI_GAME_MODULE } from '../games/goli/index';
+import { RIVALS } from '../games/goli/rivals';
+import { LAGORI_GAME_MODULE } from '../games/lagori/index';
 
-export interface Phase2TeaserMeta {
-  description: string;
-  mechanicTag: string;
-}
-
-export const COMING_SOON_GAMES: StreetGameModule[] = [
+export const PHASE2_GAMES: StreetGameModule[] = [
   {
-    id: 'lagori',
-    title: 'SEVEN STONES',
-    subtitle: 'Lagori Street Stack',
-    badge: 'PHASE 2',
-    status: 'coming_soon',
-    accentColor: '#d96b43',
+    ...LAGORI_GAME_MODULE,
+    status: 'playable',
+    badge: 'PLAY',
   },
   {
-    id: 'gilli-danda',
-    title: 'GILLI DANDA',
-    subtitle: 'Peg-Flick Slugger',
-    badge: 'PHASE 2',
-    status: 'coming_soon',
-    accentColor: '#f5b971',
+    ...GILLI_DANDA_GAME_MODULE,
+    status: 'playable',
+    badge: 'PLAY',
   },
   {
-    id: 'bambaram',
-    title: 'BAMBARAM',
-    subtitle: 'Spinning Top Battle',
-    badge: 'PHASE 2',
-    status: 'coming_soon',
-    accentColor: '#38b764',
+    ...BAMBARAM_GAME_MODULE,
+    status: 'playable',
+    badge: 'PLAY',
   },
 ];
 
-export const PHASE2_TEASERS: Record<string, Phase2TeaserMeta> = {
-  lagori: {
-    description:
-      'Smash the 7-stone river slate tower with a rubber ball, then dash and re-stack every stone before the gully squad tags you out!',
-    mechanicTag: 'TOWER SMASH • DODGE & STACK',
-  },
-  'gilli-danda': {
-    description:
-      'Flip the tapered wooden gilli out of the brick pit and time a thunderous danda swing across the compound before dusk!',
-    mechanicTag: 'TIMING SLUGGER • DISTANCE RECORD',
-  },
-  bambaram: {
-    description:
-      'Wind your cotton cord tight, whip-launch a heavy tamarind top, and chip rival tops clean out of the lime-chalk arena!',
-    mechanicTag: 'CORD SNAP • ARENA KNOCKOUT',
-  },
+export const STREET_GAMES: Record<StreetGameId, StreetGameModule> = {
+  goli: GOLI_GAME_MODULE,
+  lagori: PHASE2_GAMES[0],
+  'gilli-danda': PHASE2_GAMES[1],
+  bambaram: PHASE2_GAMES[2],
 };
+
+export function getGameModuleById(id: StreetGameId): StreetGameModule {
+  return STREET_GAMES[id] ?? GOLI_GAME_MODULE;
+}
+
+export type WorkbenchCategoryId =
+  | 'all'
+  | 'aim-flick'
+  | 'action-dodge'
+  | 'timing-rhythm'
+  | 'arena-clash';
+
+export type WorkbenchQuickFilterId =
+  | 'all'
+  | 'quick-rounds'
+  | 'physics'
+  | 'high-score'
+  | 'favorites';
+
+export interface WorkbenchGameStep {
+  step: string;
+  title: string;
+  detail: string;
+}
+
+export interface WorkbenchGameSpec {
+  id: StreetGameId;
+  title: string;
+  localAlias: string;
+  categoryId: Exclude<WorkbenchCategoryId, 'all'>;
+  categoryLabel: string;
+  shortcutKey: '1' | '2' | '3' | '4';
+  accentColor: string;
+  memoryLine: string;
+  howItWorks: [WorkbenchGameStep, WorkbenchGameStep, WorkbenchGameStep];
+  controlPills: string[];
+  filters: Array<Exclude<WorkbenchQuickFilterId, 'all' | 'favorites'>>;
+  rulesSummary: string[];
+}
+
+export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
+  {
+    id: 'goli',
+    title: 'Goli',
+    localAlias: 'Marbles / Kanche',
+    categoryId: 'aim-flick',
+    categoryLabel: 'Aim & Flick',
+    shortcutKey: '1',
+    accentColor: '#facc15',
+    memoryLine:
+      "4 PM chalk circles on warm asphalt — thumb-cocking glass kanches to knock your friend's Raja out of the ring.",
+    howItWorks: [
+      {
+        step: '1',
+        title: 'Slide & Aim',
+        detail: 'Tap the launch arc to reposition, then pull back to aim your shot',
+      },
+      {
+        step: '2',
+        title: 'Bank & Knock',
+        detail: 'Carom off bricks & bottle caps to blast targets out of the chalk ring',
+      },
+      {
+        step: '3',
+        title: 'Rule the Chowk',
+        detail: 'Beat 5 rivals, Golden Raja Sudden Death (+2), Daily & Endless',
+      },
+    ],
+    controlPills: ['Touch / Mouse', '~60s Round', '5 Rivals + Daily'],
+    filters: ['quick-rounds', 'physics'],
+    rulesSummary: [
+      'Knock 4 target marbles outside the chalk circle before your rival clears them.',
+      'Landing in a trench or drain gap counts as a foul and re-spots one scored marble.',
+      'Tied boards & Boss #5 spawn the Golden Raja Goli (+2 pts) in Sudden Death.',
+    ],
+  },
+  {
+    id: 'lagori',
+    title: 'Seven Stones',
+    localAlias: 'Lagori / Ezhu Kallu',
+    categoryId: 'action-dodge',
+    categoryLabel: 'Action & Dodge',
+    shortcutKey: '2',
+    accentColor: '#fb923c',
+    memoryLine:
+      'Seven flat river slates stacked in the lane — one sharp throw to scatter them, then sprint and rebuild before getting pegged.',
+    howItWorks: [
+      {
+        step: '1',
+        title: 'Shatter Stack',
+        detail: 'Flick the rubber ball in 3 throws to scatter all 7 stacked stones',
+      },
+      {
+        step: '2',
+        title: 'Scoop & Dodge',
+        detail: 'Drag to weave around defending fielders and pick up fallen slates',
+      },
+      {
+        step: '3',
+        title: 'Restack 7/7',
+        detail: 'Carry each stone back onto the center chalk ring to clear the wave',
+      },
+    ],
+    controlPills: ['Touch / Mouse', '~60s Round', '3 Hearts'],
+    filters: ['quick-rounds', 'high-score'],
+    rulesSummary: [
+      'Watch for the 0.45s red defender throw telegraph line before dodging clear.',
+      'Barely evading a fast throw scores a +25 CLOSE CALL! bonus.',
+      'Re-stacking all 7 stones restores +1 heart and ramps up defender speed.',
+    ],
+  },
+  {
+    id: 'gilli-danda',
+    title: 'Gilli Danda',
+    localAlias: 'Tip-Cat',
+    categoryId: 'timing-rhythm',
+    categoryLabel: 'Timing & Rhythm',
+    shortcutKey: '3',
+    accentColor: '#eab308',
+    memoryLine:
+      'Popping the tapered wooden peg out of a brick pit, juggling it mid-air, and whacking it past the compound gate.',
+    howItWorks: [
+      {
+        step: '1',
+        title: 'Flip the Gilli',
+        detail: 'Tap or press Space inside the meter zone to pop the peg skyward',
+      },
+      {
+        step: '2',
+        title: 'Juggle or Smash',
+        detail: 'Outer gold zone chains Tip-Juggles (up to x4); green bullseye triggers Full Smash',
+      },
+      {
+        step: '3',
+        title: 'Tally Dandas',
+        detail: 'Beat roving fielders across 3 attempts to set a compound distance record',
+      },
+    ],
+    controlPills: ['Tap / Space', '~45s Round', '3 Attempts'],
+    filters: ['quick-rounds', 'physics', 'high-score'],
+    rulesSummary: [
+      'Chain up to 3 Tip-Juggles (x2, x3, x4) before timing your Full Danda Smash.',
+      'If an outfielder catches your gilli on the full before it bounces, you are out!',
+      'Final distance is scored in traditional stick lengths (Dandas) across 3 tries.',
+    ],
+  },
+  {
+    id: 'bambaram',
+    title: 'Bambaram',
+    localAlias: 'Spinning Top',
+    categoryId: 'arena-clash',
+    categoryLabel: 'Arena Clash',
+    shortcutKey: '4',
+    accentColor: '#4ade80',
+    memoryLine:
+      'Coiling cotton twine tight around a tamarind wood top, snapping it onto packed earth, and chipping rival tops out of the ring.',
+    howItWorks: [
+      {
+        step: '1',
+        title: 'Whip Launch',
+        detail: 'Pull cord tension into the 82–96% gold zone for an instant Turbo Spin',
+      },
+      {
+        step: '2',
+        title: 'Steer & Nail Bash',
+        detail: 'Drag to carve the arena; tap or press Space for a +35% knockback lunge',
+      },
+      {
+        step: '3',
+        title: 'Hold RPM',
+        detail: 'Grab Spin Sparks (+22% RPM) and bash rival tops over the chalk line',
+      },
+    ],
+    controlPills: ['Drag + Bash', '~60s Round', 'Wave Survival'],
+    filters: ['physics', 'high-score'],
+    rulesSummary: [
+      'Nail Bash unleashes a directional lunge with metal-clash sparks and heavy knockback.',
+      'Keep your top spinning above 0% RPM and stay inside the lime-chalk ring.',
+      'Clearing each wave boosts your top by +20% RPM before heavier bosses enter.',
+    ],
+  },
+];
+
+export const WORKBENCH_CATEGORIES: ReadonlyArray<{
+  id: WorkbenchCategoryId;
+  label: string;
+  count: number;
+}> = [
+  { id: 'all', label: 'All Street Games', count: WORKBENCH_GAMES.length },
+  {
+    id: 'aim-flick',
+    label: 'Aim & Flick',
+    count: WORKBENCH_GAMES.filter((g) => g.categoryId === 'aim-flick').length,
+  },
+  {
+    id: 'action-dodge',
+    label: 'Action & Dodge',
+    count: WORKBENCH_GAMES.filter((g) => g.categoryId === 'action-dodge').length,
+  },
+  {
+    id: 'timing-rhythm',
+    label: 'Timing & Rhythm',
+    count: WORKBENCH_GAMES.filter((g) => g.categoryId === 'timing-rhythm').length,
+  },
+  {
+    id: 'arena-clash',
+    label: 'Arena Clash',
+    count: WORKBENCH_GAMES.filter((g) => g.categoryId === 'arena-clash').length,
+  },
+];
+
+export const WORKBENCH_QUICK_FILTERS: ReadonlyArray<{
+  id: WorkbenchQuickFilterId;
+  label: string;
+}> = [
+  { id: 'all', label: 'All' },
+  { id: 'quick-rounds', label: '1-Minute Rounds' },
+  { id: 'physics', label: 'Physics' },
+  { id: 'high-score', label: 'High Score' },
+  { id: 'favorites', label: 'Favorites' },
+];
+
+export const GULLY_90S_FACTS: readonly string[] = [
+  'Before pocket screens, chalk circles drawn with stolen classroom chalk turned any dead-end lane into a Goli championship.',
+  'In real Seven Stones (Lagori), shouting "Lagori!" after re-stacking the seventh slate froze the fielding squad on the spot.',
+  'A well-timed Gilli Danda flip followed by two mid-air tip-juggles earned double street bragging rights — measured strictly by stick length.',
+  'Kids wrapped cotton twine around tamarind-wood Bambarams and soaked the steel nail in wax so it would bite clean into packed earth.',
+  'A prized soda-bottle Banta marble ("Banta Goli") was the undisputed boss striker of 90s schoolbags.',
+  'Every evening ended only when the streetlights flickered amber or someone’s mother leaned over the balcony yelling dinner was ready.',
+];
+
+export function getWorkbenchGameById(id: StreetGameId): WorkbenchGameSpec {
+  return WORKBENCH_GAMES.find((g) => g.id === id) ?? WORKBENCH_GAMES[0];
+}
+
+export function getNextUnlockedRivalId(save: SaveData): string {
+  const sorted = [...RIVALS].sort((a, b) => a.order - b.order);
+  for (let i = 0; i < sorted.length; i += 1) {
+    const rival = sorted[i];
+    const prev = i > 0 ? sorted[i - 1] : null;
+    const prevProg = prev ? save.rivals[prev.id] : null;
+    const unlocked =
+      rival.order === 1 || Boolean(prevProg && (prevProg.wins > 0 || prevProg.stars > 0));
+    const won = (save.rivals[rival.id]?.wins ?? 0) > 0;
+    if (unlocked && !won) {
+      return rival.id;
+    }
+  }
+  return sorted[0].id;
+}
+
+export function formatGamePersonalBest(gameId: StreetGameId, save: SaveData): string {
+  switch (gameId) {
+    case 'goli': {
+      const sorted = [...RIVALS].sort((a, b) => a.order - b.order);
+      const beaten = sorted.filter((r) => (save.rivals[r.id]?.wins ?? 0) > 0).length;
+      const stars = sorted.reduce((sum, r) => sum + (save.rivals[r.id]?.stars ?? 0), 0);
+      if (beaten === 0 && save.bestEndlessStreak > 0) {
+        return `Endless ${save.bestEndlessStreak} · 0/5 Rivals`;
+      }
+      return `${beaten}/5 Rivals · ${stars}/15 ★`;
+    }
+    case 'lagori':
+      return `Best W${save.lagoriBestWave} · ${save.lagoriBestScore} pts`;
+    case 'gilli-danda':
+      return `Best ${save.gilliBestDandas}D · x${save.gilliBestCombo}`;
+    case 'bambaram':
+      return `Best W${save.bambaramBestWave} · ${save.bambaramBestKO} KO`;
+  }
+}
+
+export function computeGamesTriedCount(save: SaveData): number {
+  const tried = new Set<string>(save.recentGames);
+  if (
+    save.tutorialSeen ||
+    save.bestEndlessStreak > 0 ||
+    Object.keys(save.daily.history).length > 0 ||
+    Object.values(save.rivals).some((r) => r.wins > 0)
+  ) {
+    tried.add('goli');
+  }
+  if (save.lagoriBestWave > 0 || save.lagoriBestScore > 0) {
+    tried.add('lagori');
+  }
+  if (save.gilliBestDandas > 0 || save.gilliBestCombo > 0) {
+    tried.add('gilli-danda');
+  }
+  if (save.bambaramBestWave > 0 || save.bambaramBestKO > 0) {
+    tried.add('bambaram');
+  }
+  return WORKBENCH_GAMES.filter((g) => tried.has(g.id)).length;
+}
+
+export function renderGameEmblemSvg(gameId: StreetGameId, size = 40): string {
+  switch (gameId) {
+    case 'goli':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <radialGradient id="wb-goli-grad" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#fef9c3"/>
+            <stop offset="45%" stop-color="#facc15"/>
+            <stop offset="100%" stop-color="#a16207"/>
+          </radialGradient>
+        </defs>
+        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+        <circle cx="16" cy="16" r="10.5" fill="url(#wb-goli-grad)" stroke="#121214" stroke-width="1.4"/>
+        <path d="M9 20 C13 10, 19 22, 23 12" stroke="#121214" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.65"/>
+        <ellipse cx="12" cy="11" rx="2.8" ry="1.7" transform="rotate(-30 12 11)" fill="#ffffff" opacity="0.9"/>
+      </svg>`;
+    case 'lagori':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+        <rect x="7" y="23" width="18" height="3.2" rx="1" fill="#ea580c" stroke="#121214" stroke-width="0.9"/>
+        <rect x="8" y="19.5" width="16" height="3.2" rx="1" fill="#facc15" stroke="#121214" stroke-width="0.9"/>
+        <rect x="9" y="16" width="14" height="3.2" rx="1" fill="#fb923c" stroke="#121214" stroke-width="0.9"/>
+        <rect x="10" y="12.5" width="12" height="3.2" rx="1" fill="#fde047" stroke="#121214" stroke-width="0.9"/>
+        <rect x="11.5" y="9" width="9" height="3.2" rx="1" fill="#ea580c" stroke="#121214" stroke-width="0.9"/>
+        <rect x="12.5" y="5.8" width="7" height="2.8" rx="1" fill="#fef08a" stroke="#121214" stroke-width="0.9"/>
+        <circle cx="24.5" cy="9" r="3.2" fill="#4ade80" stroke="#121214" stroke-width="1"/>
+      </svg>`;
+    case 'gilli-danda':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+        <line x1="7" y1="24" x2="25" y2="8" stroke="#121214" stroke-width="5.5" stroke-linecap="round"/>
+        <line x1="7" y1="24" x2="25" y2="8" stroke="#facc15" stroke-width="3.2" stroke-linecap="round"/>
+        <polygon points="8,8 17,10.5 15.5,13.5 6.5,11" fill="#fb923c" stroke="#121214" stroke-width="1"/>
+        <rect x="17" y="21.5" width="9" height="3.5" rx="1" fill="#3f3f46" stroke="#121214" stroke-width="1"/>
+      </svg>`;
+    case 'bambaram':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#27272a" stroke-width="1.5"/>
+        <ellipse cx="16" cy="24.5" rx="9" ry="2.5" fill="none" stroke="#4ade80" stroke-width="1.4" stroke-dasharray="3 2"/>
+        <polygon points="9,10 23,10 19,21 13,21" fill="#fb923c" stroke="#121214" stroke-width="1.2"/>
+        <rect x="10.5" y="12.2" width="11" height="2.8" fill="#facc15"/>
+        <rect x="15" y="5.5" width="2" height="4.5" rx="0.8" fill="#fafafa"/>
+        <line x1="16" y1="21" x2="16" y2="25" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+      </svg>`;
+  }
+}

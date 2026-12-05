@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analytics, type RecordedAnalyticsEvent } from '../src/engine/analytics';
+import { JuiceManager } from '../src/engine/juice';
 import { createRng, dist, vec2 } from '../src/engine/math';
 import {
   clonePhysicsWorld,
@@ -924,6 +925,216 @@ describe('GoliGame First-Visit Analytics Funnel', () => {
       } else {
         delete scope.__GULLY_ANALYTICS__;
       }
+    }
+  });
+});
+
+describe('GoliGame First-Launch Hint & Destroy Lifecycle', () => {
+  it('shows ghost-hand hint only while !tutorialSeen and cleans up rAF, input listeners, overlays, and juice on destroy()', () => {
+    const scope = globalThis as unknown as {
+      document?: unknown;
+      requestAnimationFrame?: (cb: FrameRequestCallback) => number;
+      cancelAnimationFrame?: (id: number) => void;
+    };
+    const hadDocument = Object.prototype.hasOwnProperty.call(scope, 'document');
+    const prevDocument = scope.document;
+    const hadRaf = Object.prototype.hasOwnProperty.call(scope, 'requestAnimationFrame');
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = Object.prototype.hasOwnProperty.call(scope, 'cancelAnimationFrame');
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let game: GoliGame | null = null;
+    try {
+      type PointerListener = (event: PointerEvent) => void;
+      const listeners = new Map<string, Set<PointerListener>>();
+      const cancelledIds: number[] = [];
+      const activeRafs = new Map<number, FrameRequestCallback>();
+      let nextRafId = 1;
+      let canvasRemoved = false;
+      let overlayDestroyed = false;
+
+      const stubCanvas = {
+        className: '',
+        width: 0,
+        height: 0,
+        style: {} as Record<string, string>,
+        setAttribute() {},
+        getAttribute: () => null,
+        getContext: () => null,
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 360,
+          bottom: 640,
+          width: 360,
+          height: 640,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+        addEventListener(type: string, fn: PointerListener) {
+          const set = listeners.get(type) ?? new Set<PointerListener>();
+          set.add(fn);
+          listeners.set(type, set);
+        },
+        removeEventListener(type: string, fn: PointerListener) {
+          listeners.get(type)?.delete(fn);
+        },
+        setPointerCapture() {},
+        hasPointerCapture: () => false,
+        releasePointerCapture() {},
+        remove() {
+          canvasRemoved = true;
+        },
+      };
+
+      const stubContainer = {
+        appendChild: (child: unknown) => child,
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) => (tag === 'canvas' ? stubCanvas : {}),
+      };
+      scope.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        activeRafs.set(id, cb);
+        return id;
+      };
+      scope.cancelAnimationFrame = (id: number) => {
+        cancelledIds.push(id);
+        activeRafs.delete(id);
+      };
+
+      const stubAudio: IAudioEngine = {
+        unlock() {},
+        setMuted() {},
+        isMuted: () => true,
+        playMarbleClack() {},
+        playObstacleHit() {},
+        playChalkScrape() {},
+        playFlickLaunch() {},
+        playRingExit() {},
+        playScratchFoul() {},
+        playSuddenDeathHeartbeat() {},
+        playVictoryFanfare() {},
+        playDefeatTone() {},
+        playUiTap() {},
+        playStoneShatter() {},
+        playStoneStack() {},
+        playWoodCrack() {},
+        playTopSpinHum() {},
+        playMetalClash() {},
+        playWhoosh() {},
+      };
+
+      const stubOverlays: IGoliOverlays = {
+        updateSnapshot() {},
+        showQuip() {},
+        hideQuip() {},
+        showMatchEnd() {},
+        hideMatchEnd() {},
+        openDailyShare() {},
+        destroy() {
+          overlayDestroyed = true;
+        },
+      };
+
+      const storage = new StorageService('test_goli_hint_lifecycle', null);
+      const juice = new JuiceManager();
+      juice.triggerShake(6);
+
+      game = new GoliGame({
+        context: {
+          container: stubContainer,
+          audio: stubAudio,
+          storage,
+          juice,
+          mode: 'rival',
+          rivalId: 'bunty',
+          onExitToHub: () => {},
+          onOpenLocker: () => {},
+        },
+        overlayFactory: () => stubOverlays,
+      });
+
+      expect(stubCanvas.style.touchAction).toBe('none');
+      expect(game.getSnapshot().phase).toBe('player-aim');
+      expect(game.shouldShowTutorialHand()).toBe(true);
+      expect(activeRafs.size).toBe(1);
+      for (const evType of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+        expect(listeners.get(evType)?.size).toBe(1);
+      }
+
+      // Fire first shot -> marks tutorialSeen & seenGameHints and hides ghost hand
+      const dispatchPointer = (
+        type: 'pointerdown' | 'pointermove' | 'pointerup',
+        clientX: number,
+        clientY: number,
+      ) => {
+        const event = {
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          pointerType: 'mouse',
+          clientX,
+          clientY,
+        } as unknown as PointerEvent;
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      };
+      dispatchPointer('pointerdown', 180, 260);
+      dispatchPointer('pointermove', 180, 340);
+      dispatchPointer('pointerup', 180, 340);
+
+      expect(storage.load().tutorialSeen).toBe(true);
+      expect(storage.load().seenGameHints).toContain('goli');
+      expect(game.shouldShowTutorialHand()).toBe(false);
+
+      // Destroy cancels rAF, removes all pointer listeners, destroys overlays, resets juice
+      juice.spawnPopup({ x: 180, y: 200 }, 'TEST', '#ffd966');
+      game.destroy();
+      game.destroy(); // idempotent
+      game = null;
+
+      expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
+      expect(activeRafs.size).toBe(0);
+      expect(overlayDestroyed).toBe(true);
+      expect(canvasRemoved).toBe(true);
+      for (const evType of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+        expect(listeners.get(evType)?.size ?? 0).toBe(0);
+      }
+      expect(juice.update(16).shakeOffset).toEqual({ x: 0, y: 0 });
+
+      // Second launch with tutorialSeen = true skips ghost hand and shows rival intro quip
+      overlayDestroyed = false;
+      canvasRemoved = false;
+      const game2 = new GoliGame({
+        context: {
+          container: stubContainer,
+          audio: stubAudio,
+          storage,
+          juice,
+          mode: 'rival',
+          rivalId: 'bunty',
+          onExitToHub: () => {},
+          onOpenLocker: () => {},
+        },
+        overlayFactory: () => stubOverlays,
+      });
+      game = game2;
+      expect(game2.getSnapshot().phase).toBe('intro');
+      expect(game2.shouldShowTutorialHand()).toBe(false);
+      game2.destroy();
+      game = null;
+    } finally {
+      game?.destroy();
+      if (hadDocument) scope.document = prevDocument;
+      else delete scope.document;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
     }
   });
 });

@@ -16,6 +16,7 @@ export interface GameLaunchContext {
   onExitToHub: () => void;
   onOpenLocker: () => void;
   onStartEndless?: () => void;
+  onRoundComplete?: (gameId: StreetGameId) => void;
 }
 
 export interface MountedGameSession {

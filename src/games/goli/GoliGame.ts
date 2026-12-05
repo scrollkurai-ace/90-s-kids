@@ -156,16 +156,19 @@ export class GoliGame implements MountedGameSession {
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'goli-canvas';
     this.canvas.setAttribute('data-testid', 'game-canvas');
+    if (this.canvas.style) {
+      this.canvas.style.touchAction = 'none';
+    }
     this.context.container.appendChild(this.canvas);
 
     this.renderer = new GameRenderer(this.canvas);
-    this.juice = new JuiceManager();
+    this.juice = options.context.juice ?? new JuiceManager();
 
     this.overlays = options.overlayFactory(
       this.context.container,
       {
         onRestart: () => this.resetMatch(),
-        onBackToMap: () => this.context.onExitToHub(),
+        onBackToMap: () => (this.context.onExitToMap ?? this.context.onExitToHub)(),
         onToggleMute: () => this.handleToggleMute(),
         onOpenLocker: () => this.context.onOpenLocker(),
         onNextRival: () => this.advanceToNextRival(),
@@ -329,7 +332,7 @@ export class GoliGame implements MountedGameSession {
   private advanceToNextRival(): void {
     const next = RIVALS.find((r) => r.order === this.rival.order + 1);
     if (!next) {
-      this.context.onExitToHub();
+      (this.context.onExitToMap ?? this.context.onExitToHub)();
       return;
     }
     this.rival = next;
@@ -433,6 +436,7 @@ export class GoliGame implements MountedGameSession {
     if (isFirstVisit) {
       this.storage.markTutorialSeen();
     }
+    this.storage.markGameHintSeen?.('goli');
     if (!sessionFirstFlickTracked) {
       sessionFirstFlickTracked = true;
       trackEvent('first_flick_completed', {
@@ -507,7 +511,22 @@ export class GoliGame implements MountedGameSession {
 
   private scheduleNextFrame(): void {
     if (this.destroyed) return;
-    this.rafId = requestAnimationFrame((nowMs) => this.tick(nowMs));
+    if (typeof requestAnimationFrame === 'function') {
+      this.rafId = requestAnimationFrame((nowMs) => this.tick(nowMs));
+    }
+  }
+
+  public shouldShowTutorialHand(): boolean {
+    return (
+      !this.storage.load().tutorialSeen &&
+      this.phase === 'player-aim' &&
+      this.turn === 'player' &&
+      this.playerShots === 0
+    );
+  }
+
+  public getSnapshot(): MatchSnapshot {
+    return this.buildSnapshot();
   }
 
   private tick(nowMs: number): void {
@@ -565,11 +584,7 @@ export class GoliGame implements MountedGameSession {
       this.handlePhysicsEvents(events);
     }
 
-    const showTutorialHand =
-      !this.storage.load().tutorialSeen &&
-      this.phase === 'player-aim' &&
-      this.turn === 'player' &&
-      this.playerShots === 0;
+    const showTutorialHand = this.shouldShowTutorialHand();
 
     this.renderer.render({
       world: this.world,
@@ -1071,10 +1086,13 @@ export class GoliGame implements MountedGameSession {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.rafId) {
+    if (this.rafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    this.aimState = null;
+    this.aiTelegraph = null;
+    this.pendingAiVelocity = null;
     this.input.destroy();
     this.renderer.destroy();
     this.overlays.destroy();

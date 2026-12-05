@@ -158,6 +158,15 @@ export interface DailySaveState {
 
 export type StreetGameId = 'goli' | 'lagori' | 'gilli-danda' | 'bambaram';
 
+export interface LivePulseStats {
+  totalVisitors: number;
+  onlineNow: number;
+  totalRounds: number;
+  trendingGame: StreetGameId;
+  perGame: Record<string, number>;
+  source: 'live' | 'local';
+}
+
 export interface SaveData {
   version: 1;
   coins: number;
@@ -166,6 +175,9 @@ export interface SaveData {
   nickname: string;
   bestEndlessStreak: number;
   votedGames: string[];
+  recentGames: string[];
+  favoriteGames: string[];
+  seenGameHints: string[];
   lagoriBestWave: number;
   lagoriBestScore: number;
   gilliBestDandas: number;
@@ -215,4 +227,7 @@ export interface IStorageService {
   recordLagoriRun(wave: number, score: number, coinsEarned?: number): SaveData;
   recordGilliDandaRun(bestDandas: number, bestCombo: number, coinsEarned?: number): SaveData;
   recordBambaramRun(wave: number, koCount: number, coinsEarned?: number): SaveData;
+  recordRecentGame(gameId: string): SaveData;
+  toggleFavoriteGame(gameId: string): { favorited: boolean; data: SaveData };
+  markGameHintSeen(gameId: string): SaveData;
 }

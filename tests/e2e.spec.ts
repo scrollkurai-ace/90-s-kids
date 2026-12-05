@@ -12,6 +12,7 @@ import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
   type PhysicsWorld,
+  type StreetGameId,
   type Vec2,
 } from '../src/engine/types';
 import { getDailyPuzzle } from '../src/games/goli/dailyChallenge';
@@ -40,6 +41,18 @@ interface PlannedBrowserShot {
   pullClient: Vec2;
 }
 
+interface RecordedEvent {
+  name: string;
+  props: Record<string, unknown>;
+}
+
+const GAME_IDS: readonly StreetGameId[] = [
+  'goli',
+  'lagori',
+  'gilli-danda',
+  'bambaram',
+];
+
 function attachRuntimeErrorGuard(page: Page): () => void {
   const errors: string[] = [];
   page.on('console', (msg) => {
@@ -53,6 +66,15 @@ function attachRuntimeErrorGuard(page: Page): () => void {
   return () => {
     expect(errors, 'Zero console.error or uncaught pageerror events expected').toEqual([]);
   };
+}
+
+async function getAnalyticsEvents(page: Page): Promise<RecordedEvent[]> {
+  return page.evaluate(() => {
+    const win = window as unknown as {
+      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
+    };
+    return win.__GULLY_ANALYTICS__ ?? [];
+  });
 }
 
 async function assertNoHorizontalOverflow(page: Page): Promise<void> {
@@ -76,6 +98,34 @@ async function assertTouchActionNoneOnStageAndCanvas(page: Page): Promise<void> 
   });
   expect(styles.stageTouchAction).toBe('none');
   expect(styles.canvasTouchAction).toBe('none');
+}
+
+async function assertMobileNineSixteenStage(page: Page): Promise<CanvasBox> {
+  await assertNoHorizontalOverflow(page);
+  await assertTouchActionNoneOnStageAndCanvas(page);
+
+  const screenBox = await page.getByTestId('arcade-screen').boundingBox();
+  expect(screenBox).not.toBeNull();
+  expect(Math.abs(screenBox!.width / screenBox!.height - 9 / 16)).toBeLessThan(0.02);
+  expect(screenBox!.width).toBeLessThanOrEqual(390);
+  expect(screenBox!.height).toBeLessThanOrEqual(844);
+  expect(screenBox!.x).toBeGreaterThanOrEqual(0);
+  expect(screenBox!.y).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(screenBox!.x + screenBox!.width / 2 - 195)).toBeLessThanOrEqual(2);
+
+  const canvas = page.getByTestId('game-canvas');
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+  expect(Math.abs(canvasBox!.width / canvasBox!.height - 9 / 16)).toBeLessThan(0.02);
+  expect(canvasBox!.width).toBeLessThanOrEqual(390);
+  expect(canvasBox!.height).toBeLessThanOrEqual(844);
+
+  await expect
+    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  return canvasBox!;
 }
 
 async function getCanvasPixelStats(
@@ -229,7 +279,6 @@ function findDailyBrowserShots(
             arc.maxX,
           );
 
-          // Skip launch positions blocked by a remaining marble on the baseline
           const blocked = targets.some(
             (t) => Math.hypot(t.pos.x - qLaunchX, t.pos.y - arc.y) < 26,
           );
@@ -321,104 +370,256 @@ function findDailyBrowserShots(
   throw new Error(`Unable to find deterministic Daily browser solution for ${dateKey}`);
 }
 
-test('Desktop (1280x800): Instant-play first launch, first_flick analytics, Neighborhood Map Hub, Phase 2 vote, Locker & mute persistence', async ({
+async function waitForGilliStrikeRingAndSmash(
+  page: Page,
+  canvas: Locator,
+  box: CanvasBox,
+): Promise<void> {
+  // Tap canvas to flip gilli out of the pit
+  const tapPt = toClientCoords(box, 180, 420);
+  await page.mouse.click(tapPt.x, tapPt.y);
+
+  await page.waitForTimeout(550);
+  await expect
+    .poll(
+      async () =>
+        canvas.evaluate((el) => {
+          const c = el as HTMLCanvasElement;
+          const ctx = c.getContext('2d');
+          if (!ctx) return false;
+          const outerPx = ctx.getImageData(128, 350, 1, 1).data;
+          const centerPx = ctx.getImageData(96, 350, 1, 1).data;
+          const isGoldOuter = outerPx[0] > 235 && outerPx[1] > 200 && outerPx[2] < 130;
+          const isGreenCenter = centerPx[1] > 215 && centerPx[2] > 140 && centerPx[0] < 170;
+          return isGoldOuter || isGreenCenter;
+        }),
+      { timeout: 4_000, intervals: [20] },
+    )
+    .toBe(true);
+
+  const swipeStart = toClientCoords(box, 80, 400);
+  const swipeEnd = toClientCoords(box, 90, 325);
+  await page.mouse.move(swipeStart.x, swipeStart.y);
+  await page.mouse.down();
+  await page.mouse.move(swipeEnd.x, swipeEnd.y, { steps: 4 });
+  await page.mouse.up();
+
+  await expect
+    .poll(
+      async () => {
+        const scoreText = (await page.getByTestId('hud-score').textContent()) ?? '';
+        const attemptText = (await page.getByTestId('hud-attempt').textContent()) ?? '';
+        return (
+          scoreText.includes('FLYING') ||
+          !/DANDAS 0\b/.test(scoreText) ||
+          attemptText.includes('TRY 2/3')
+        );
+      },
+      { timeout: 6_000 },
+    )
+    .toBe(true);
+}
+
+test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Recent reload persistence, Command Palette, shortcuts 1-4 & Locker', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
-  // Zero-friction first visit drops straight onto Rival #1 (Bunty) board
-  const canvas = page.getByTestId('game-canvas');
-  await expect(canvas).toBeVisible();
+  // Default landing opens HomeWorkbench (never auto-drops onto Rival #1)
+  const workbench = page.getByTestId('home-workbench');
+  await expect(workbench).toBeVisible();
+  await expect(page.getByTestId('game-canvas')).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
-  await assertTouchActionNoneOnStageAndCanvas(page);
-  await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
-  await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 0 • PAR 5');
-  await expect(page.getByTestId('hud-back-btn')).toBeVisible();
 
-  await expect
-    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
-    .toBeGreaterThan(20);
-  await page.waitForTimeout(180);
-  await page.screenshot({ path: `${ARTIFACT_DIR}/goli-gameplay.png` });
+  // Verify 3-column layout geometry & Dark Charcoal + Gold palette (#121214 / #18181b / #facc15)
+  const leftRail = page.locator('.wb-rail-left');
+  const workspace = page.locator('.wb-workspace');
+  const rightRail = page.locator('.wb-rail-right');
+  await expect(leftRail).toBeVisible();
+  await expect(workspace).toBeVisible();
+  await expect(rightRail).toBeVisible();
 
-  const canvasBox = await canvas.boundingBox();
-  expect(canvasBox).not.toBeNull();
+  const [leftBox, workBox, rightBox] = await Promise.all([
+    leftRail.boundingBox(),
+    workspace.boundingBox(),
+    rightRail.boundingBox(),
+  ]);
+  expect(leftBox).not.toBeNull();
+  expect(workBox).not.toBeNull();
+  expect(rightBox).not.toBeNull();
+  expect(leftBox!.x + leftBox!.width).toBeLessThanOrEqual(workBox!.x + 2);
+  expect(workBox!.x + workBox!.width).toBeLessThanOrEqual(rightBox!.x + 2);
+  expect(Math.abs(leftBox!.y - workBox!.y)).toBeLessThan(24);
+  expect(Math.abs(rightBox!.y - workBox!.y)).toBeLessThan(24);
 
-  // First flick clears tutorialSeen and records first_flick_completed analytics event
-  await performCanvasSlingshot(page, canvasBox!, vec2(180, 515), vec2(190, 595));
-  await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 1');
-
-  const firstFlickAnalytics = await page.evaluate(() => {
-    const win = window as unknown as {
-      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
+  const colors = await page.evaluate(() => {
+    const bodyBg = getComputedStyle(document.body).backgroundColor;
+    const rail = document.querySelector('.wb-rail-left');
+    const cta = document.querySelector('[data-testid="play-game-goli"]');
+    return {
+      bodyBg,
+      railBg: rail ? getComputedStyle(rail).backgroundColor : null,
+      ctaBg: cta ? getComputedStyle(cta).backgroundColor : null,
+      ctaColor: cta ? getComputedStyle(cta).color : null,
     };
-    return win.__GULLY_ANALYTICS__?.find((e) => e.name === 'first_flick_completed') ?? null;
   });
-  expect(firstFlickAnalytics).not.toBeNull();
-  expect(typeof firstFlickAnalytics!.props.timeToFirstFlickMs).toBe('number');
-  expect(firstFlickAnalytics!.props.isFirstVisit).toBe(true);
+  expect(colors.bodyBg).toBe('rgb(18, 18, 20)');
+  expect(colors.railBg).toBe('rgb(24, 24, 27)');
+  expect(colors.ctaBg).toBe('rgb(250, 204, 21)');
+  expect(colors.ctaColor).toBe('rgb(18, 18, 20)');
 
-  // Exit anytime to Neighborhood Map via clear HUD Map button
-  await page.getByTestId('hud-back-btn').click();
-  const map = page.getByTestId('neighborhood-map');
-  await expect(map).toBeVisible();
-  await assertNoHorizontalOverflow(page);
-
-  // Verify 9:16 arcade bezel on desktop
-  await expect(page.locator('.arcade-marquee')).toBeVisible();
-  const screenBox = await page.locator('#arcade-screen').boundingBox();
-  expect(screenBox).not.toBeNull();
-  expect(screenBox!.width).toBeLessThan(1280);
-  expect(Math.abs(screenBox!.width / screenBox!.height - 9 / 16)).toBeLessThan(0.03);
-
-  // Reloading after tutorialSeen lands straight on Neighborhood Map
-  await page.reload();
-  await expect(map).toBeVisible();
-
-  // Hub stats, Endless card & rival unlock progression
+  // Wait for right-rail Live Top Scores to populate before capturing desktop workbench
+  await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
   await expect(page.getByTestId('hub-coins')).toContainText('60');
   await expect(page.getByTestId('hub-streak')).toContainText('0');
-  await expect(page.getByTestId('endless-mode-btn')).toBeVisible();
+  await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-desktop.png` });
 
-  await expect(page.getByTestId('rival-card-1')).toHaveAttribute('data-unlocked', 'true');
-  for (const order of [2, 3, 4, 5]) {
-    await expect(page.getByTestId(`rival-card-${order}`)).toHaveAttribute(
-      'data-unlocked',
-      'false',
-    );
+  // All 4 game cards render 90s Memory line, 3-step How It Works, Favorite toggle & gold Play Now CTA
+  for (const id of GAME_IDS) {
+    const card = page.getByTestId(`game-card-${id}`);
+    await expect(card).toBeVisible();
+    await expect(card.locator('.wb-memory-kicker')).toContainText('90s Real-World Memory');
+    const memoryText = (await card.locator('.wb-memory-text').textContent()) ?? '';
+    expect(memoryText.trim().length).toBeGreaterThan(20);
+    await expect(card.locator('.wb-howto-kicker')).toContainText('How It Works');
+    await expect(card.locator('.wb-step')).toHaveCount(3);
+    await expect(page.getByTestId(`fav-btn-${id}`)).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId(`play-game-${id}`)).toContainText('Play Now');
   }
 
-  await page.screenshot({ path: `${ARTIFACT_DIR}/hub-desktop.png` });
-
-  // Clicking locked Rival #2 keeps user on hub and displays unlock toast
+  // Goli Rules & Rivals drawer shows Rivals 1-5 and locked Rival #2 toast
+  await page.getByTestId('details-btn-goli').click();
+  await expect(page.getByTestId('details-panel-goli')).toBeVisible();
+  await expect(page.getByTestId('rival-card-1')).toHaveAttribute('data-unlocked', 'true');
+  for (const order of [2, 3, 4, 5]) {
+    await expect(page.getByTestId(`rival-card-${order}`)).toHaveAttribute('data-unlocked', 'false');
+  }
   await page.getByTestId('rival-card-2').click();
-  await expect(page.getByTestId('hub-toast')).toContainText('BEAT BUNTY TO UNLOCK');
-  await expect(map).toBeVisible();
+  await expect(page.getByTestId('hub-toast')).toContainText(/Beat Bunty to unlock/i);
+  await page.getByTestId('details-btn-goli').click();
 
-  // Phase 2 corner records vote in localStorage + analytics and pops Vote Recorded toast
-  await page.getByTestId('coming-soon-lagori').click();
-  await expect(page.getByTestId('hub-toast')).toContainText('Vote Recorded! Coming Soon');
-  const comingSoonModal = page.getByTestId('coming-soon-modal');
-  await expect(comingSoonModal).toBeVisible();
-  await expect(comingSoonModal).toContainText('SEVEN STONES');
-  await page.getByTestId('coming-soon-close').click();
-  await expect(comingSoonModal).toBeHidden();
+  // Favorite toggle updates Favorites counter, view & analytics
+  await page.getByTestId('fav-btn-lagori').click();
+  await page.getByTestId('fav-btn-bambaram').click();
+  await expect(page.getByTestId('fav-btn-lagori')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('fav-btn-bambaram')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('nav-favorites-count')).toHaveText('2');
 
-  const voteState = await page.evaluate(() => {
-    const raw = window.localStorage.getItem('gully_legends_v1');
-    const win = window as unknown as {
-      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
-    };
-    return {
-      votedGames: raw ? (JSON.parse(raw) as { votedGames?: string[] }).votedGames : [],
-      lockedEvent:
-        win.__GULLY_ANALYTICS__?.find((e) => e.name === 'locked_game_clicked') ?? null,
-    };
-  });
-  expect(voteState.votedGames).toContain('lagori');
-  expect(voteState.lockedEvent?.props.gameId).toBe('lagori');
+  const favEvents = await getAnalyticsEvents(page);
+  expect(
+    favEvents.some(
+      (e) =>
+        e.name === 'game_favorited' &&
+        e.props.gameId === 'lagori' &&
+        e.props.favorited === true,
+    ),
+  ).toBe(true);
+
+  await page.getByTestId('nav-favorites').click();
+  await expect(page.getByTestId('wb-section-title')).toContainText('Favorite Classics (2)');
+  await expect(page.getByTestId('game-card-lagori')).toBeVisible();
+  await expect(page.getByTestId('game-card-bambaram')).toBeVisible();
+  await expect(page.getByTestId('game-card-goli')).toHaveCount(0);
+  await page.getByTestId('nav-home').click();
+  await expect(page.getByTestId('wb-section-title')).toContainText('All Street Games (4)');
+
+  // Ctrl+K opens Command Palette, Esc closes cleanly, filter + Enter launches cleanly
+  await page.keyboard.press('Control+k');
+  const palette = page.getByTestId('command-palette');
+  await expect(palette).toBeVisible();
+  const searchInput = page.getByTestId('palette-search-input');
+  await expect(searchInput).toBeFocused();
+  await page.screenshot({ path: `${ARTIFACT_DIR}/command-palette.png` });
+
+  await page.keyboard.press('Escape');
+  await expect(palette).toBeHidden();
+  await expect(workbench).toBeVisible();
+
+  await page.keyboard.press('Control+k');
+  await expect(palette).toBeVisible();
+  await searchInput.fill('lagori');
+  await expect(page.getByTestId('palette-action-game-lagori')).toBeVisible();
+  await expect(page.getByTestId('palette-action-game-bambaram')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+
+  await expect(palette).toBeHidden();
+  await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await expect(page.getByTestId('stage-title')).toContainText('Seven Stones');
+
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(page.getByTestId('nav-recent-count')).toHaveText('1');
+
+  // Shortcuts 1-4 launch games cleanly and Esc / ← Home return cleanly
+  await page.keyboard.press('3');
+  await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await expect(page.getByTestId('stage-title')).toContainText('Gilli Danda');
+  await page.keyboard.press('Escape');
+  await expect(workbench).toBeVisible();
+
+  await page.keyboard.press('4');
+  await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await expect(page.getByTestId('stage-title')).toContainText('Bambaram');
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+
+  await page.keyboard.press('1');
+  await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await expect(page.getByTestId('stage-title')).toContainText('Goli');
+  await expect(page.getByTestId('stage-locker-btn')).toBeVisible();
+
+  // Esc inside stage closes Locker first, then exits game to Home
+  await page.getByTestId('stage-locker-btn').click();
+  await expect(page.getByTestId('marble-locker-modal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('marble-locker-modal')).toBeHidden();
+  await expect(page.getByTestId('game-canvas')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(workbench).toBeVisible();
+
+  // Verify Recent counter (4) & MRU order [goli, bambaram, gilli-danda, lagori]
+  await expect(page.getByTestId('nav-recent-count')).toHaveText('4');
+  await page.getByTestId('nav-recent').click();
+  const recentOrder = await page
+    .locator('.wb-games-grid > article')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+  expect(recentOrder).toEqual([
+    'game-card-goli',
+    'game-card-bambaram',
+    'game-card-gilli-danda',
+    'game-card-lagori',
+  ]);
+  await page.getByTestId('nav-home').click();
+
+  // Mute + Favorites + Recent persist across page.reload()
+  const muteBtn = page.getByTestId('mute-btn');
+  await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
+  await muteBtn.click();
+  await expect(muteBtn).toHaveAttribute('aria-pressed', 'true');
+
+  await page.reload();
+  await expect(workbench).toBeVisible();
+  await expect(page.getByTestId('mute-btn')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('nav-favorites-count')).toHaveText('2');
+  await expect(page.getByTestId('nav-recent-count')).toHaveText('4');
+  await expect(page.getByTestId('fav-btn-lagori')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('fav-btn-bambaram')).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByTestId('nav-recent').click();
+  const reloadedRecentOrder = await page
+    .locator('.wb-games-grid > article')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+  expect(reloadedRecentOrder).toEqual([
+    'game-card-goli',
+    'game-card-bambaram',
+    'game-card-gilli-danda',
+    'game-card-lagori',
+  ]);
+  await page.getByTestId('nav-home').click();
+  await page.getByTestId('mute-btn').click();
+  await expect(page.getByTestId('mute-btn')).toHaveAttribute('aria-pressed', 'false');
 
   // Marble Locker lists all 6 strikers with Mass / Bounce / Glide meters
   await page.getByTestId('locker-btn').click();
@@ -446,57 +647,38 @@ test('Desktop (1280x800): Instant-play first launch, first_flick analytics, Neig
   await expect(page.getByTestId('striker-action-classic-kanche')).toContainText('EQUIPPED');
 
   await page.screenshot({ path: `${ARTIFACT_DIR}/locker-modal.png` });
-
   await page.getByTestId('locker-close-btn').click();
   await expect(lockerModal).toBeHidden();
-
-  // Mute toggle persists across page reload in localStorage('gully_legends_v1')
-  const muteBtn = page.getByTestId('mute-btn');
-  await expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
-  await muteBtn.click();
-  await expect(muteBtn).toHaveAttribute('aria-pressed', 'true');
-
-  await page.reload();
-  await expect(page.getByTestId('mute-btn')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('mute-btn').click();
-  await expect(page.getByTestId('mute-btn')).toHaveAttribute('aria-pressed', 'false');
 
   assertNoErrors();
 });
 
-test('Desktop (1280x800): Rival #1 snappy turn loop and Endless Gully Streak run, leaderboard submit & share', async ({
+test('Desktop (1280x800): Goli first-visit flick, Rival #1 turn loop, Endless Gully Streak, leaderboard submit & Home return', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.addInitScript(() => {
-    window.localStorage.setItem(
-      'gully_legends_v1',
-      JSON.stringify({
-        version: 1,
-        coins: 60,
-        muted: false,
-        tutorialSeen: true,
-        nickname: 'GULLY KID',
-        bestEndlessStreak: 0,
-        votedGames: [],
-        strikers: { unlockedIds: ['classic-kanche'], selectedId: 'classic-kanche' },
-        rivals: {},
-        daily: { lastCompletedDate: null, streak: 0, bestStreak: 0, history: {} },
-      }),
-    );
-  });
   await page.goto('/');
 
-  await page.getByTestId('rival-card-1').click();
+  // Launch Goli from HomeWorkbench on first visit (!tutorialSeen)
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  await page.getByTestId('play-game-goli').click();
+
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await assertTouchActionNoneOnStageAndCanvas(page);
+  await expect(page.getByTestId('stage-home-btn')).toContainText('Home');
+  await expect(page.getByTestId('stage-locker-btn')).toBeVisible();
+  await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
+  await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 0 • PAR 5');
+  await expect(page.getByTestId('hud-back-btn')).toBeVisible();
 
-  const comic = page.getByTestId('comic-dialogue');
-  if (await comic.isVisible()) {
-    await comic.click();
-  }
-  await expect(comic).toBeHidden();
+  await expect
+    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+  await page.waitForTimeout(180);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/goli-gameplay.png` });
 
   await page.evaluate(() => {
     const win = window as unknown as {
@@ -523,18 +705,23 @@ test('Desktop (1280x800): Rival #1 snappy turn loop and Endless Gully Streak run
   const canvasBox = await canvas.boundingBox();
   expect(canvasBox).not.toBeNull();
 
+  // First flick clears tutorialSeen and emits first_flick_completed (isFirstVisit: true)
   await performCanvasSlingshot(page, canvasBox!, vec2(180, 515), vec2(190, 595));
   await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 1');
 
-  const firstFlickAnalytics = await page.evaluate(() => {
-    const win = window as unknown as {
-      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
-    };
-    return win.__GULLY_ANALYTICS__?.find((e) => e.name === 'first_flick_completed') ?? null;
-  });
-  expect(firstFlickAnalytics).not.toBeNull();
-  expect(typeof firstFlickAnalytics!.props.timeToFirstFlickMs).toBe('number');
-  expect(firstFlickAnalytics!.props.isFirstVisit).toBe(false);
+  const eventsAfterFlick = await getAnalyticsEvents(page);
+  const firstFlick = eventsAfterFlick.find((e) => e.name === 'first_flick_completed');
+  expect(firstFlick).toBeDefined();
+  expect(typeof firstFlick!.props.timeToFirstFlickMs).toBe('number');
+  expect(firstFlick!.props.isFirstVisit).toBe(true);
+  expect(
+    eventsAfterFlick.some(
+      (e) =>
+        e.name === 'home_game_launched' &&
+        e.props.gameId === 'goli' &&
+        e.props.source === 'card',
+    ),
+  ).toBe(true);
 
   await expect
     .poll(
@@ -557,18 +744,17 @@ test('Desktop (1280x800): Rival #1 snappy turn loop and Endless Gully Streak run
 
   await page.getByTestId('hud-restart-btn').click();
   await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 0');
-  await page.getByTestId('hud-back-btn').click();
-  await expect(page.getByTestId('neighborhood-map')).toBeVisible();
+  await page.getByTestId('stage-home-btn').click();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
 
-  // Launch Endless Gully Streak and test 3-heart loss -> Leaderboard submit -> Share -> Play Again
-  await page.getByTestId('endless-mode-btn').click();
+  // Launch Endless Gully Streak from left rail -> 3-heart loss -> Leaderboard submit -> Share -> Play Again
+  await page.getByTestId('quick-endless').click();
   await expect(canvas).toBeVisible();
   await expect(page.getByTestId('hud-hearts')).toContainText('♥♥♥');
 
   const endlessBox = await canvas.boundingBox();
   expect(endlessBox).not.toBeNull();
 
-  // Fire 3 light shots aimed far left away from center marbles to lose 3 hearts cleanly
   for (let shot = 1; shot <= 3; shot++) {
     await performCanvasSlingshot(page, endlessBox!, vec2(180, 460), vec2(205, 476));
     await expect(page.getByTestId('hud-shots')).toContainText(`SHOTS ${shot}`, {
@@ -587,7 +773,6 @@ test('Desktop (1280x800): Rival #1 snappy turn loop and Endless Gully Streak run
   await expect(postMatch).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('postmatch-headline')).toContainText('ENDLESS RUN ENDED');
 
-  // Leaderboard adapter submit flow
   await expect(page.getByTestId('leaderboard-panel')).toBeVisible();
   await page.getByTestId('lb-nickname-input').fill('ACE 99');
   await page.getByTestId('lb-submit-btn').click();
@@ -595,50 +780,29 @@ test('Desktop (1280x800): Rival #1 snappy turn loop and Endless Gully Streak run
   await expect(page.getByTestId('lb-list')).toContainText('ACE 99');
   await page.screenshot({ path: `${ARTIFACT_DIR}/endless-postmatch.png` });
 
-  // Share Streak card
   await page.getByTestId('postmatch-share-btn').click();
   await expect(page.getByTestId('daily-share-text')).toContainText('ENDLESS GULLY STREAK');
   await page.getByTestId('close-share-btn').click();
 
-  // Play Again resets hearts & records rematch_clicked
   await page.getByTestId('postmatch-rematch-btn').click();
   await expect(postMatch).toBeHidden();
   await expect(page.getByTestId('hud-hearts')).toContainText('♥♥♥');
 
-  const events = await page.evaluate(() => {
-    const win = window as unknown as {
-      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
-    };
-    return win.__GULLY_ANALYTICS__ ?? [];
-  });
+  const events = await getAnalyticsEvents(page);
   expect(events.some((e) => e.name === 'endless_run_ended')).toBe(true);
   expect(events.some((e) => e.name === 'rematch_clicked' && e.props.mode === 'endless')).toBe(true);
+
+  await page.getByTestId('stage-home-btn').click();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
 
   assertNoErrors();
 });
 
-test('Desktop (1280x800): Daily Street Challenge fairness lock, deterministic solve, Daily Leaderboard & Share Analytics', async ({
+test('Desktop (1280x800): Goli Daily Street Challenge fairness lock, deterministic solve, Daily Leaderboard & Share Analytics', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.addInitScript(() => {
-    window.localStorage.setItem(
-      'gully_legends_v1',
-      JSON.stringify({
-        version: 1,
-        coins: 60,
-        muted: false,
-        tutorialSeen: true,
-        nickname: 'DAILY ACE',
-        bestEndlessStreak: 0,
-        votedGames: [],
-        strikers: { unlockedIds: ['classic-kanche'], selectedId: 'classic-kanche' },
-        rivals: {},
-        daily: { lastCompletedDate: null, streak: 0, bestStreak: 0, history: {} },
-      }),
-    );
-  });
   await page.goto('/');
 
   const browserDateKey = await page.evaluate(() => {
@@ -661,10 +825,11 @@ test('Desktop (1280x800): Daily Street Challenge fairness lock, deterministic so
     `SHOTS ${puzzle.maxShots}/${puzzle.maxShots}`,
   );
 
-  // Classic Kanche fairness lock: HUD locker button must be disabled in Daily mode
+  // Classic Kanche fairness lock in both HUD and Play Stage topbar
   const hudLockerBtn = page.getByTestId('hud-locker-btn');
   await expect(hudLockerBtn).toBeDisabled();
   await expect(hudLockerBtn).toHaveAttribute('title', /Classic Kanche locked/i);
+  await expect(page.getByTestId('stage-locker-btn')).toBeDisabled();
 
   const comic = page.getByTestId('comic-dialogue');
   if (await comic.isVisible()) {
@@ -704,6 +869,7 @@ test('Desktop (1280x800): Daily Street Challenge fairness lock, deterministic so
 
   // Submit Daily score to mock leaderboard
   await expect(page.getByTestId('leaderboard-panel')).toBeVisible();
+  await page.getByTestId('lb-nickname-input').fill('DAILY ACE');
   await page.getByTestId('lb-submit-btn').click();
   await expect(page.getByTestId('lb-list')).toContainText('DAILY ACE');
 
@@ -717,70 +883,252 @@ test('Desktop (1280x800): Daily Street Challenge fairness lock, deterministic so
   await page.getByTestId('copy-share-btn').click();
   await expect(page.getByTestId('share-toast')).toBeVisible();
 
-  const dailyShareEvent = await page.evaluate(() => {
-    const win = window as unknown as {
-      __GULLY_ANALYTICS__?: Array<{ name: string; props: Record<string, unknown> }>;
-    };
-    return win.__GULLY_ANALYTICS__?.find((e) => e.name === 'daily_share_clicked') ?? null;
-  });
-  expect(dailyShareEvent).not.toBeNull();
+  const events = await getAnalyticsEvents(page);
+  const dailyShareEvent = events.find((e) => e.name === 'daily_share_clicked');
+  expect(dailyShareEvent).toBeDefined();
   expect(dailyShareEvent!.props.streak).toBe(1);
 
   await page.getByTestId('close-share-btn').click();
   await expect(shareModal).toBeHidden();
 
   await page.getByTestId('postmatch-map-btn').click();
-  await expect(page.getByTestId('neighborhood-map')).toBeVisible();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
   await expect(page.getByTestId('hub-streak')).toContainText('1');
-  await expect(page.getByTestId('daily-challenge-btn')).toContainText('CLEARED');
+  await expect(page.getByTestId('daily-challenge-btn')).toContainText(/Cleared Today/i);
 
   assertNoErrors();
 });
 
-test('Mobile (390x844): Instant-play first launch centered 9:16 frame, touch-action: none, flick & map return', async ({
+test('Desktop (1280x800): Seven Stones (Lagori) launch, tower shatter, restack dodge & Home return', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
-  // Centered 9:16 instant-play shell on mobile inside #140d18 backdrop
-  await expect(page.locator('.arcade-marquee')).toBeHidden();
-  const shellBg = await page.locator('.arcade-shell').evaluate((el) => {
-    return getComputedStyle(el).backgroundColor;
-  });
-  expect(shellBg).toBe('rgb(20, 13, 24)');
-
-  const screenBox = await page.locator('#arcade-screen').boundingBox();
-  expect(screenBox).not.toBeNull();
-  expect(Math.abs(screenBox!.width / screenBox!.height - 9 / 16)).toBeLessThan(0.02);
-  expect(screenBox!.width).toBeLessThanOrEqual(390);
-  expect(screenBox!.height).toBeLessThanOrEqual(844);
-  expect(screenBox!.x).toBeGreaterThanOrEqual(0);
-  expect(screenBox!.y).toBeGreaterThanOrEqual(0);
-  expect(Math.abs(screenBox!.x + screenBox!.width / 2 - 195)).toBeLessThanOrEqual(2);
-  expect(Math.abs(screenBox!.y + screenBox!.height / 2 - 422)).toBeLessThanOrEqual(2);
+  await page.getByTestId('play-game-lagori').click();
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
+  await expect
+    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  await expect(page.getByTestId('hud-back-btn')).toContainText('◀ HOME');
+  await expect(page.getByTestId('hud-hearts')).toContainText('♥♥♥');
+  await expect(page.getByTestId('hud-wave')).toContainText('WAVE 1');
+  await expect(page.getByTestId('hud-stones')).toContainText('STONES 0/7');
+  await expect(page.getByTestId('hud-score')).toContainText('3 THROWS');
+
+  const events = await getAnalyticsEvents(page);
+  expect(
+    events.some((e) => e.name === 'game_started' && e.props.gameId === 'lagori'),
+  ).toBe(true);
+  expect(
+    events.some((e) => e.name === 'home_game_launched' && e.props.gameId === 'lagori'),
+  ).toBe(true);
+
   const canvasBox = await canvas.boundingBox();
   expect(canvasBox).not.toBeNull();
-  expect(Math.abs(canvasBox!.width / canvasBox!.height - 9 / 16)).toBeLessThan(0.02);
 
-  await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
+  // Slingshot throw straight up from (180, 500) to shatter the 7-stone stack at (180, 270)
+  await performCanvasSlingshot(page, canvasBox!, vec2(180, 500), vec2(180, 588));
+  await expect(page.getByTestId('hud-score')).toContainText('DODGE!', { timeout: 10_000 });
+
+  // Move runner via pointer drag toward scattered stones
+  const startPt = toClientCoords(canvasBox!, 180, 472);
+  const movePt = toClientCoords(canvasBox!, 145, 340);
+  await page.mouse.move(startPt.x, startPt.y);
+  await page.mouse.down();
+  await page.mouse.move(movePt.x, movePt.y, { steps: 8 });
+  await page.mouse.up();
   await page.waitForTimeout(180);
-  await page.screenshot({ path: `${ARTIFACT_DIR}/goli-mobile.png` });
 
-  await performCanvasSlingshot(page, canvasBox!, vec2(180, 515), vec2(215, 590));
+  await page.screenshot({ path: `${ARTIFACT_DIR}/lagori-gameplay.png` });
+
+  await page.getByTestId('hud-restart-btn').click();
+  await expect(page.getByTestId('hud-score')).toContainText('3 THROWS');
+
+  await page.getByTestId('hud-back-btn').click();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  assertNoErrors();
+});
+
+test('Desktop (1280x800): Gilli Danda launch, flip & smash flight, HUD updates & Home return', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  await page.getByTestId('play-game-gilli-danda').click();
+
+  const canvas = page.getByTestId('game-canvas');
+  await expect(canvas).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await assertTouchActionNoneOnStageAndCanvas(page);
+
+  await expect
+    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  await expect(page.getByTestId('hud-back-btn')).toContainText('◀ HOME');
+  await expect(page.getByTestId('hud-score')).toContainText('DANDAS 0');
+  await expect(page.getByTestId('hud-attempt')).toContainText('TRY 1/3');
+  await expect(page.getByTestId('hud-combo')).toContainText('COMBO x1');
+  await expect(page.getByTestId('hud-best')).toContainText('BEST 0D');
+
+  const events = await getAnalyticsEvents(page);
+  expect(
+    events.some((e) => e.name === 'game_started' && e.props.gameId === 'gilli-danda'),
+  ).toBe(true);
+
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+
+  await waitForGilliStrikeRingAndSmash(page, canvas, canvasBox!);
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/gilli-danda-gameplay.png` });
+
+  await page.getByTestId('hud-back-btn').click();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  assertNoErrors();
+});
+
+test('Desktop (1280x800): Bambaram launch, whip tension launch, steer, Nail Bash & Home return', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  await page.getByTestId('play-game-bambaram').click();
+
+  const canvas = page.getByTestId('game-canvas');
+  await expect(canvas).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await assertTouchActionNoneOnStageAndCanvas(page);
+
+  await expect
+    .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  await expect(page.getByTestId('hud-back-btn')).toContainText('◀ HOME');
+  await expect(page.getByTestId('hud-wave')).toContainText('WAVE 1');
+  await expect(page.getByTestId('hud-rpm')).toContainText('CORD READY');
+
+  const events = await getAnalyticsEvents(page);
+  expect(
+    events.some((e) => e.name === 'game_started' && e.props.gameId === 'bambaram'),
+  ).toBe(true);
+
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+
+  // Pull back to whip-launch the top into the chalk ring
+  await performCanvasSlingshot(page, canvasBox!, vec2(180, 520), vec2(180, 600));
+  await expect(page.getByTestId('hud-rpm')).toContainText('%', { timeout: 5_000 });
+
+  // Steer spinning top inside the arena
+  const steerFrom = toClientCoords(canvasBox!, 180, 340);
+  const steerTo = toClientCoords(canvasBox!, 225, 305);
+  await page.mouse.move(steerFrom.x, steerFrom.y);
+  await page.mouse.down();
+  await page.mouse.move(steerTo.x, steerTo.y, { steps: 8 });
+  await page.waitForTimeout(160);
+  await page.mouse.up();
+
+  // Trigger Nail Bash via Spacebar -> costs 4% RPM stamina and fires lunge burst
+  const rpmBeforeText = (await page.getByTestId('hud-rpm').textContent()) ?? '';
+  const rpmBeforeMatch = /(\d+)%/.exec(rpmBeforeText);
+  const rpmBefore = rpmBeforeMatch ? Number(rpmBeforeMatch[1]) : 0;
+  expect(rpmBefore).toBeGreaterThan(10);
+
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/bambaram-gameplay.png` });
+
+  const rpmAfterText = (await page.getByTestId('hud-rpm').textContent()) ?? '';
+  const rpmAfterMatch = /(\d+)%/.exec(rpmAfterText);
+  if (rpmAfterMatch) {
+    expect(Number(rpmAfterMatch[1])).toBeLessThanOrEqual(rpmBefore - 3);
+  }
+
+  await page.getByTestId('hud-back-btn').click();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  assertNoErrors();
+});
+
+test('Mobile (390x844): Workbench zero overflow, all 4 games exact 9:16 geometry, touch-action: none, real input & Home return', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+
+  const workbench = page.getByTestId('home-workbench');
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  // Verify all 4 cards + mobile categories toggle fit within 390px cleanly
+  for (const id of GAME_IDS) {
+    const card = page.getByTestId(`game-card-${id}`);
+    await expect(card).toBeVisible();
+    const cardBox = await card.boundingBox();
+    expect(cardBox).not.toBeNull();
+    expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390.5);
+  }
+  await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
+  await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
+  await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-mobile.png` });
+
+  // 1. Goli on Mobile 390x844
+  await page.getByTestId('play-game-goli').click();
+  const goliBox = await assertMobileNineSixteenStage(page);
+  await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
+  await performCanvasSlingshot(page, goliBox, vec2(180, 515), vec2(215, 590));
   await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 1');
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
 
-  const backBtn = page.getByTestId('hud-back-btn');
-  await expect(backBtn).toContainText('◀ MAP');
-  await backBtn.click();
-  await expect(page.getByTestId('neighborhood-map')).toBeVisible();
+  // 2. Lagori on Mobile 390x844
+  await page.getByTestId('play-game-lagori').click();
+  const lagoriBox = await assertMobileNineSixteenStage(page);
+  await performCanvasSlingshot(page, lagoriBox, vec2(180, 500), vec2(180, 588));
+  await expect(page.getByTestId('hud-score')).toContainText('DODGE!', { timeout: 10_000 });
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  // 3. Gilli Danda on Mobile 390x844
+  await page.getByTestId('play-game-gilli-danda').click();
+  const gilliBox = await assertMobileNineSixteenStage(page);
+  await waitForGilliStrikeRingAndSmash(page, page.getByTestId('game-canvas'), gilliBox);
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  // 4. Bambaram on Mobile 390x844 (whip-launch swipe + quick tap Nail Bash)
+  await page.getByTestId('play-game-bambaram').click();
+  const bambaramBox = await assertMobileNineSixteenStage(page);
+  await performCanvasSlingshot(page, bambaramBox, vec2(180, 520), vec2(180, 600));
+  await expect(page.getByTestId('hud-rpm')).toContainText('%', { timeout: 5_000 });
+  const bashPt = toClientCoords(bambaramBox, 180, 290);
+  await page.mouse.click(bashPt.x, bashPt.y);
+  await page.waitForTimeout(100);
+  await expect(page.getByTestId('hud-rpm')).toContainText('%');
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   assertNoErrors();

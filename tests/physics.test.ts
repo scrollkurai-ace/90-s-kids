@@ -1293,3 +1293,154 @@ describe('leaderboard sanitization, Supabase adapter, and PostHog telemetry', ()
     expect(gilliTop[0]).toMatchObject({ nickname: 'CHAMP', score: 999, isPlayer: true });
   });
 });
+
+describe('Phase 2.5 Workbench SaveData migration, MRU/favorites/hints & analytics', () => {
+  it('migrates legacy v1 SaveData with empty recentGames, favoriteGames, and seenGameHints and normalizes corrupt arrays', () => {
+    const legacyV1Json = JSON.stringify({
+      version: 1,
+      coins: 210,
+      muted: false,
+      tutorialSeen: true,
+      nickname: 'OLD LEGEND',
+      bestEndlessStreak: 5,
+      votedGames: ['lagori'],
+      lagoriBestWave: 2,
+      lagoriBestScore: 1400,
+      strikers: { unlockedIds: ['classic-kanche'], selectedId: 'classic-kanche' },
+      rivals: { bunty: { stars: 3, bestShots: 4, wins: 1 } },
+      daily: { lastCompletedDate: '2026-12-03', streak: 2, bestStreak: 2, history: {} },
+    });
+
+    let persisted = legacyV1Json;
+    const legacyStore = new StorageService('gully_legends_v1', {
+      getItem: () => persisted,
+      setItem: (_k, v) => {
+        persisted = v;
+      },
+    });
+
+    const migrated = legacyStore.load();
+    expect(migrated.coins).toBe(210);
+    expect(migrated.lagoriBestWave).toBe(2);
+    expect(migrated.rivals.bunty).toEqual({ stars: 3, bestShots: 4, wins: 1 });
+    expect(migrated.recentGames).toEqual([]);
+    expect(migrated.favoriteGames).toEqual([]);
+    expect(migrated.seenGameHints).toEqual([]);
+
+    // Corrupt / duplicate / oversized arrays normalize cleanly on load
+    const noisyJson = JSON.stringify({
+      version: 1,
+      recentGames: [' goli ', 'lagori', 'goli', '', 42, 'gilli-danda', 'bambaram', 'extra-ignored'],
+      favoriteGames: ['bambaram', 'bambaram', '  ', 'goli'],
+      seenGameHints: ['lagori', null, 'lagori', 'gilli-danda'],
+    });
+    const noisyStore = new StorageService('gully_legends_v1_noisy', {
+      getItem: () => noisyJson,
+      setItem: () => {},
+    });
+    const normalized = noisyStore.load();
+    expect(normalized.recentGames).toEqual(['goli', 'lagori', 'gilli-danda', 'bambaram']);
+    expect(normalized.favoriteGames).toEqual(['bambaram', 'goli']);
+    expect(normalized.seenGameHints).toEqual(['lagori', 'gilli-danda']);
+  });
+
+  it('persists ordered MRU recentGames (max 4), favoriteGames toggle, and seenGameHints independently across reloads', () => {
+    const backing = new Map<string, string>();
+    const backend = {
+      getItem: (k: string) => backing.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        backing.set(k, v);
+      },
+    };
+
+    const store = new StorageService('workbench_save', backend);
+
+    // Blank/whitespace recent game IDs are ignored
+    expect(store.recordRecentGame('   ').recentGames).toEqual([]);
+
+    store.recordRecentGame('goli');
+    store.recordRecentGame('lagori');
+    store.recordRecentGame('gilli-danda');
+    store.recordRecentGame('bambaram');
+    expect(store.load().recentGames).toEqual(['bambaram', 'gilli-danda', 'lagori', 'goli']);
+
+    // Re-launching lagori moves it to the front without duplicating
+    const moved = store.recordRecentGame('lagori');
+    expect(moved.recentGames).toEqual(['lagori', 'bambaram', 'gilli-danda', 'goli']);
+
+    // Recording a 5th game caps MRU length at 4 and drops the oldest ('goli')
+    const capped = store.recordRecentGame('carrom-preview');
+    expect(capped.recentGames).toEqual(['carrom-preview', 'lagori', 'bambaram', 'gilli-danda']);
+    expect(capped.recentGames).toHaveLength(4);
+
+    // Favorite toggle adds, appends, removes, and persists
+    expect(store.toggleFavoriteGame('')).toMatchObject({ favorited: false });
+    const fav1 = store.toggleFavoriteGame('goli');
+    expect(fav1.favorited).toBe(true);
+    expect(fav1.data.favoriteGames).toEqual(['goli']);
+
+    const fav2 = store.toggleFavoriteGame('bambaram');
+    expect(fav2.favorited).toBe(true);
+    expect(fav2.data.favoriteGames).toEqual(['goli', 'bambaram']);
+
+    const unfav1 = store.toggleFavoriteGame('goli');
+    expect(unfav1.favorited).toBe(false);
+    expect(unfav1.data.favoriteGames).toEqual(['bambaram']);
+
+    // seenGameHints deduplicates and stays independent of tutorialSeen & recentGames
+    store.markGameHintSeen('  ');
+    store.markGameHintSeen('lagori');
+    store.markGameHintSeen('lagori');
+    store.markGameHintSeen('bambaram');
+
+    const reloaded = new StorageService('workbench_save', backend).load();
+    expect(reloaded.recentGames).toEqual(['carrom-preview', 'lagori', 'bambaram', 'gilli-danda']);
+    expect(reloaded.favoriteGames).toEqual(['bambaram']);
+    expect(reloaded.seenGameHints).toEqual(['lagori', 'bambaram']);
+    expect(reloaded.tutorialSeen).toBe(false);
+  });
+
+  it('records and forwards home_game_launched and game_favorited analytics events accurately', () => {
+    const analyticsBuf = new AnalyticsRingBuffer();
+    const forwarded: Array<{ name: string; props: Record<string, unknown> }> = [];
+    analyticsBuf.registerForwarder((ev) => {
+      forwarded.push({ name: ev.name, props: ev.props as Record<string, unknown> });
+    });
+
+    analyticsBuf.trackEvent('home_game_launched', {
+      gameId: 'goli',
+      source: 'card',
+    });
+    analyticsBuf.trackEvent('home_game_launched', {
+      gameId: 'lagori',
+      source: 'command_palette',
+    });
+    analyticsBuf.trackEvent('home_game_launched', {
+      gameId: 'gilli-danda',
+      source: 'shortcut',
+    });
+    analyticsBuf.trackEvent('home_game_launched', {
+      gameId: 'bambaram',
+      source: 'recent',
+    });
+    analyticsBuf.trackEvent('game_favorited', {
+      gameId: 'bambaram',
+      favorited: true,
+    });
+    analyticsBuf.trackEvent('game_favorited', {
+      gameId: 'bambaram',
+      favorited: false,
+    });
+
+    const recent = analyticsBuf.getRecentEvents();
+    expect(recent).toHaveLength(6);
+    expect(forwarded).toEqual([
+      { name: 'home_game_launched', props: { gameId: 'goli', source: 'card' } },
+      { name: 'home_game_launched', props: { gameId: 'lagori', source: 'command_palette' } },
+      { name: 'home_game_launched', props: { gameId: 'gilli-danda', source: 'shortcut' } },
+      { name: 'home_game_launched', props: { gameId: 'bambaram', source: 'recent' } },
+      { name: 'game_favorited', props: { gameId: 'bambaram', favorited: true } },
+      { name: 'game_favorited', props: { gameId: 'bambaram', favorited: false } },
+    ]);
+  });
+});

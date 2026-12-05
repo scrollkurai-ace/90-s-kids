@@ -7,6 +7,26 @@ import type {
 
 const STORAGE_KEY = 'gully_legends_v1';
 const DEFAULT_STRIKER_ID = 'classic-kanche';
+const MAX_RECENT_GAMES = 4;
+
+function normalizeStringList(value: unknown, maxItems?: number): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (maxItems !== undefined && result.length >= maxItems) {
+      break;
+    }
+  }
+  return result;
+}
 
 function nonNegativeInt(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -23,6 +43,9 @@ function createDefaultSaveData(): SaveData {
     nickname: 'GULLY KID',
     bestEndlessStreak: 0,
     votedGames: [],
+    recentGames: [],
+    favoriteGames: [],
+    seenGameHints: [],
     lagoriBestWave: 0,
     lagoriBestScore: 0,
     gilliBestDandas: 0,
@@ -68,6 +91,9 @@ function cloneSaveData(data: SaveData): SaveData {
     nickname: data.nickname,
     bestEndlessStreak: data.bestEndlessStreak,
     votedGames: [...data.votedGames],
+    recentGames: [...data.recentGames],
+    favoriteGames: [...data.favoriteGames],
+    seenGameHints: [...data.seenGameHints],
     lagoriBestWave: data.lagoriBestWave,
     lagoriBestScore: data.lagoriBestScore,
     gilliBestDandas: data.gilliBestDandas,
@@ -166,14 +192,10 @@ function normalizeSaveData(raw: unknown): SaveData {
       ? Math.max(streak, Math.round(obj.daily.bestStreak))
       : streak;
 
-  const votedSet = new Set<string>();
-  if (Array.isArray(obj.votedGames)) {
-    for (const id of obj.votedGames) {
-      if (typeof id === 'string' && id.length > 0) {
-        votedSet.add(id);
-      }
-    }
-  }
+  const votedGames = normalizeStringList(obj.votedGames);
+  const recentGames = normalizeStringList(obj.recentGames, MAX_RECENT_GAMES);
+  const favoriteGames = normalizeStringList(obj.favoriteGames);
+  const seenGameHints = normalizeStringList(obj.seenGameHints);
 
   const bestEndlessStreak =
     typeof obj.bestEndlessStreak === 'number' && Number.isFinite(obj.bestEndlessStreak)
@@ -192,7 +214,10 @@ function normalizeSaveData(raw: unknown): SaveData {
     tutorialSeen: Boolean(obj.tutorialSeen),
     nickname,
     bestEndlessStreak,
-    votedGames: Array.from(votedSet),
+    votedGames,
+    recentGames,
+    favoriteGames,
+    seenGameHints,
     lagoriBestWave: nonNegativeInt(obj.lagoriBestWave, 0),
     lagoriBestScore: nonNegativeInt(obj.lagoriBestScore, 0),
     gilliBestDandas: nonNegativeInt(obj.gilliBestDandas, 0),
@@ -474,6 +499,45 @@ export class StorageService implements IStorageService {
     data.bambaramBestKO = Math.max(data.bambaramBestKO, nonNegativeInt(koCount, 0));
     data.coins = Math.max(0, data.coins + nonNegativeInt(coinsEarned, 0));
     this.save(data);
+    return data;
+  }
+
+  recordRecentGame(gameId: string): SaveData {
+    const data = this.load();
+    const cleanId = typeof gameId === 'string' ? gameId.trim() : '';
+    if (!cleanId) {
+      return data;
+    }
+    data.recentGames = [
+      cleanId,
+      ...data.recentGames.filter((existing) => existing !== cleanId),
+    ].slice(0, MAX_RECENT_GAMES);
+    this.save(data);
+    return data;
+  }
+
+  toggleFavoriteGame(gameId: string): { favorited: boolean; data: SaveData } {
+    const data = this.load();
+    const cleanId = typeof gameId === 'string' ? gameId.trim() : '';
+    if (!cleanId) {
+      return { favorited: false, data };
+    }
+    const alreadyFavorited = data.favoriteGames.includes(cleanId);
+    const favorited = !alreadyFavorited;
+    data.favoriteGames = alreadyFavorited
+      ? data.favoriteGames.filter((existing) => existing !== cleanId)
+      : [...data.favoriteGames, cleanId];
+    this.save(data);
+    return { favorited, data };
+  }
+
+  markGameHintSeen(gameId: string): SaveData {
+    const data = this.load();
+    const cleanId = typeof gameId === 'string' ? gameId.trim() : '';
+    if (cleanId && !data.seenGameHints.includes(cleanId)) {
+      data.seenGameHints.push(cleanId);
+      this.save(data);
+    }
     return data;
   }
 }

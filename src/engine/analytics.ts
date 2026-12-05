@@ -8,7 +8,9 @@ export type AnalyticsEventName =
   | 'endless_run_ended'
   | 'locked_game_clicked'
   | 'game_started'
-  | 'game_run_ended';
+  | 'game_run_ended'
+  | 'home_game_launched'
+  | 'game_favorited';
 
 export interface AnalyticsEventPayloadMap {
   first_flick_completed: { timeToFirstFlickMs: number; isFirstVisit: boolean };
@@ -29,6 +31,11 @@ export interface AnalyticsEventPayloadMap {
     bestScore?: number;
     won?: boolean;
   };
+  home_game_launched: {
+    gameId: StreetGameId;
+    source: 'card' | 'command_palette' | 'shortcut' | 'recent' | 'story';
+  };
+  game_favorited: { gameId: StreetGameId; favorited: boolean };
 }
 
 export interface RecordedAnalyticsEvent<
