@@ -90,7 +90,7 @@ export type MatchPhase =
   | 'match-end';
 
 export interface MatchSnapshot {
-  mode: 'rival' | 'daily';
+  mode: 'rival' | 'daily' | 'endless';
   phase: MatchPhase;
   turn: 'player' | 'ai';
   playerScore: number;
@@ -111,11 +111,22 @@ export interface MatchSnapshot {
   dailyShotsLeft?: number;
   dailyMaxShots?: number;
   dailyShareText?: string;
+  endlessStreak?: number;
+  endlessHearts?: number;
+  endlessMaxHearts?: number;
+  bestEndlessStreak?: number;
+  endlessShareText?: string;
   rival?: RivalSpec;
   activeQuip: {
     speaker: 'rival' | 'announcer';
     text: string;
   } | null;
+}
+
+export interface EndlessRoundSpec {
+  round: number;
+  title: string;
+  board: GoliBoardTemplate;
 }
 
 export interface DailyPuzzleSpec {

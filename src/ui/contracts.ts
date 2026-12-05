@@ -7,6 +7,7 @@ export interface GoliOverlayCallbacks {
   onToggleMute: () => void;
   onOpenLocker: () => void;
   onNextRival: () => void;
+  onStartEndless: () => void;
   onDismissIntro: () => void;
 }
 

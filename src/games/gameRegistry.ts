@@ -1,13 +1,21 @@
-import type { IAudioEngine, IStorageService } from '../engine/types';
+import type { AnalyticsRingBuffer } from '../engine/analytics';
+import type { JuiceManager } from '../engine/juice';
+import type { IAudioEngine, IStorageService, StreetGameId } from '../engine/types';
+
+export type { StreetGameId };
 
 export interface GameLaunchContext {
   container: HTMLElement;
   audio: IAudioEngine;
   storage: IStorageService;
-  mode: 'rival' | 'daily';
+  juice?: JuiceManager;
+  analytics?: AnalyticsRingBuffer;
+  mode: 'rival' | 'daily' | 'endless';
   rivalId?: string;
+  onExitToMap?: () => void;
   onExitToHub: () => void;
   onOpenLocker: () => void;
+  onStartEndless?: () => void;
 }
 
 export interface MountedGameSession {
@@ -15,7 +23,7 @@ export interface MountedGameSession {
 }
 
 export interface StreetGameModule {
-  id: string;
+  id: StreetGameId;
   title: string;
   subtitle: string;
   badge: string;

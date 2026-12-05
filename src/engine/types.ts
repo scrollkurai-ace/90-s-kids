@@ -70,6 +70,10 @@ export interface BoardZones {
     maxX: number;
   };
   foulGaps: FoulGapZone[];
+  heroForgiveness?: {
+    ringExitBonusPx: number;
+    hazardGracePx: number;
+  };
 }
 
 export interface PhysicsWorld {
@@ -152,11 +156,22 @@ export interface DailySaveState {
   history: Record<string, DailyCompletionEntry>;
 }
 
+export type StreetGameId = 'goli' | 'lagori' | 'gilli-danda' | 'bambaram';
+
 export interface SaveData {
   version: 1;
   coins: number;
   muted: boolean;
   tutorialSeen: boolean;
+  nickname: string;
+  bestEndlessStreak: number;
+  votedGames: string[];
+  lagoriBestWave: number;
+  lagoriBestScore: number;
+  gilliBestDandas: number;
+  gilliBestCombo: number;
+  bambaramBestWave: number;
+  bambaramBestKO: number;
   strikers: StrikerSaveState;
   rivals: Record<string, RivalProgress>;
   daily: DailySaveState;
@@ -176,6 +191,12 @@ export interface IAudioEngine {
   playVictoryFanfare(): void;
   playDefeatTone(): void;
   playUiTap(): void;
+  playStoneShatter(): void;
+  playStoneStack(stepIndex: number): void;
+  playWoodCrack(power: number): void;
+  playTopSpinHum(rpmRatio: number): void;
+  playMetalClash(intensity: number): void;
+  playWhoosh(): void;
 }
 
 export interface IStorageService {
@@ -188,4 +209,10 @@ export interface IStorageService {
   recordDailyCompletion(dateKey: string, result: DailyCompletionEntry): SaveData;
   setMuted(muted: boolean): SaveData;
   markTutorialSeen(): SaveData;
+  recordEndlessStreak(streak: number): SaveData;
+  recordGameVote(gameId: string): SaveData;
+  setNickname(nickname: string): SaveData;
+  recordLagoriRun(wave: number, score: number, coinsEarned?: number): SaveData;
+  recordGilliDandaRun(bestDandas: number, bestCombo: number, coinsEarned?: number): SaveData;
+  recordBambaramRun(wave: number, koCount: number, coinsEarned?: number): SaveData;
 }
