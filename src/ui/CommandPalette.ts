@@ -11,6 +11,10 @@ export interface CommandPaletteAction {
   run: () => void;
 }
 
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replace(/[-_:·'’]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export class CommandPalette {
   private readonly root: HTMLElement;
   private readonly audio: IAudioEngine;
@@ -79,7 +83,7 @@ export class CommandPalette {
             type="text"
             class="cmd-palette-input"
             data-testid="palette-search-input"
-            placeholder="Jump to a 90s game, Goli rival, Daily, Endless, or Marble Locker..."
+            placeholder="Search Gully Protocol: 1998, episodes, 90s games, rivals, or modes..."
             autocomplete="off"
             spellcheck="false"
             aria-label="Search commands"
@@ -88,7 +92,7 @@ export class CommandPalette {
           <kbd class="keycap-badge">Esc</kbd>
         </div>
         <div class="cmd-palette-meta-bar">
-          <span class="cmd-palette-meta-label">QUICK LAUNCH</span>
+          <span class="cmd-palette-meta-label">QUICK LAUNCH · 1998 STORY &amp; CLASSICS</span>
           <span class="cmd-palette-meta-count" data-testid="palette-count"></span>
         </div>
         <div class="cmd-palette-list" role="listbox" data-testid="palette-action-list"></div>
@@ -164,6 +168,7 @@ export class CommandPalette {
         !ev.metaKey &&
         !ev.altKey &&
         (ev.key === '/' ||
+          ev.key === '0' ||
           ev.key === '1' ||
           ev.key === '2' ||
           ev.key === '3' ||
@@ -208,12 +213,14 @@ export class CommandPalette {
 
   private applyFilter(rawQuery: string): void {
     const query = rawQuery.trim().toLowerCase();
+    const normQuery = normalizeSearchText(rawQuery);
     if (!query) {
       this.filteredActions = [...this.allActions];
     } else {
       const terms = query.split(/\s+/).filter(Boolean);
       const matched = this.allActions.filter((action) => {
-        const haystack = [
+        const rawHaystack = [
+          action.id,
           action.title,
           action.subtitle,
           action.category,
@@ -222,16 +229,35 @@ export class CommandPalette {
         ]
           .join(' ')
           .toLowerCase();
-        return terms.every((term) => haystack.includes(term));
+        const normHaystack = normalizeSearchText(rawHaystack);
+
+        return terms.every((term) => {
+          const normTerm = normalizeSearchText(term);
+          return (
+            rawHaystack.includes(term) ||
+            (normTerm.length > 0 && normHaystack.includes(normTerm))
+          );
+        });
       });
 
-      matched.sort((a, b) => {
-        const aTitle = a.title.toLowerCase();
-        const bTitle = b.title.toLowerCase();
-        const aStarts = aTitle.startsWith(query) ? 0 : aTitle.includes(query) ? 1 : 2;
-        const bStarts = bTitle.startsWith(query) ? 0 : bTitle.includes(query) ? 1 : 2;
-        return aStarts - bStarts;
-      });
+      const scoreAction = (action: CommandPaletteAction): number => {
+        const title = action.title.toLowerCase();
+        const normTitle = normalizeSearchText(title);
+        const category = action.category.toLowerCase();
+        const subtitle = normalizeSearchText(action.subtitle);
+        if (title.startsWith(query) || (normQuery && normTitle.startsWith(normQuery))) return 0;
+        if (title.includes(query) || (normQuery && normTitle.includes(normQuery))) return 1;
+        if (
+          category.includes(query) ||
+          subtitle.includes(query) ||
+          (normQuery && subtitle.includes(normQuery))
+        ) {
+          return 2;
+        }
+        return 3;
+      };
+
+      matched.sort((a, b) => scoreAction(a) - scoreAction(b));
       this.filteredActions = matched;
     }
 
@@ -285,7 +311,7 @@ export class CommandPalette {
     if (this.filteredActions.length === 0) {
       this.listEl.innerHTML = `
         <div class="cmd-palette-empty" data-testid="palette-empty">
-          No street games, rivals, or modes match that search.
+          No 1998 episodes, street games, rivals, or modes match that search.
         </div>
       `;
       this.inputEl?.removeAttribute('aria-activedescendant');
@@ -295,6 +321,12 @@ export class CommandPalette {
     this.listEl.innerHTML = this.filteredActions
       .map((action, idx) => {
         const isActive = idx === this.activeIndex;
+        const catLower = action.category.toLowerCase();
+        const isStoryCat =
+          catLower.includes('story') ||
+          catLower.includes('episode') ||
+          action.id.includes('gully-protocol') ||
+          action.id.includes('episode');
         const optionId = `cmd-opt-${action.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
         const shortcutHtml = action.shortcut
           ? `<kbd class="keycap-badge">${escapeHtml(action.shortcut)}</kbd>`
@@ -305,11 +337,15 @@ export class CommandPalette {
             id="${optionId}"
             role="option"
             aria-selected="${isActive ? 'true' : 'false'}"
-            class="cmd-palette-item ${isActive ? 'cmd-palette-item--active' : ''}"
+            class="cmd-palette-item ${isActive ? 'cmd-palette-item--active' : ''} ${
+              isStoryCat ? 'cmd-palette-item--story' : ''
+            }"
             data-action-index="${idx}"
             data-testid="palette-action-${escapeHtml(action.id)}"
           >
-            <span class="cmd-palette-item-cat">${escapeHtml(action.category)}</span>
+            <span class="cmd-palette-item-cat ${
+              isStoryCat ? 'cmd-palette-item-cat--story' : ''
+            }">${escapeHtml(action.category)}</span>
             <span class="cmd-palette-item-copy">
               <span class="cmd-palette-item-title">${escapeHtml(action.title)}</span>
               <span class="cmd-palette-item-sub">${escapeHtml(action.subtitle)}</span>

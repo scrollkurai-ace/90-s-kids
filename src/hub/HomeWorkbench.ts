@@ -22,8 +22,8 @@ import {
   formatGamePersonalBest,
   getNextUnlockedRivalId,
   getTrendingGameLabel,
-  getWorkbenchGameById,
   GULLY_90S_FACTS,
+  PROTOCOL_WORKBENCH_GAME,
   renderGameEmblemSvg,
   WORKBENCH_CATEGORIES,
   WORKBENCH_GAMES,
@@ -36,10 +36,12 @@ import {
   buildNinetyGangShareText,
   NINETY_GOLDEN_DAYS_QUOTES,
   NINETY_LIFESTYLE_CARDS,
-  NINETY_STORY_CHAPTERS,
+  NINETY_STORY_CTA_LABEL,
   NINETY_STORY_HEADING,
   NINETY_STORY_KICKER,
+  NINETY_STORY_LEAD,
   NINETY_STORY_SUBHEAD,
+  PROTOCOL_EPISODES,
   type StoryMoodSpec,
 } from './ninetyStoryData';
 
@@ -49,7 +51,7 @@ export interface HomeWorkbenchCallbacks {
   onLaunchGame: (
     gameId: StreetGameId,
     source: LaunchSource,
-    options?: { mode?: 'rival' | 'daily' | 'endless'; rivalId?: string },
+    options?: { mode?: 'rival' | 'daily' | 'endless'; rivalId?: string; startStage?: 1 | 2 | 3 },
   ) => void;
   onOpenLocker: () => void;
   onToggleMute: () => void;
@@ -120,16 +122,18 @@ export class HomeWorkbench {
         this.applyLivePulseStats(stats);
       }
     });
-    this.quoteTimer = window.setInterval(() => {
-      if (this.destroyed) return;
-      this.quoteIndex = (this.quoteIndex + 1) % NINETY_GOLDEN_DAYS_QUOTES.length;
-      const quoteTextEl = this.container.querySelector<HTMLElement>(
-        '[data-testid="golden-days-quote-text"]',
-      );
-      if (quoteTextEl) {
-        quoteTextEl.textContent = NINETY_GOLDEN_DAYS_QUOTES[this.quoteIndex];
-      }
-    }, 6500);
+    if (typeof window !== 'undefined') {
+      this.quoteTimer = window.setInterval(() => {
+        if (this.destroyed) return;
+        this.quoteIndex = (this.quoteIndex + 1) % NINETY_GOLDEN_DAYS_QUOTES.length;
+        const quoteTextEl = this.container.querySelector<HTMLElement>(
+          '[data-testid="golden-days-quote-text"]',
+        );
+        if (quoteTextEl) {
+          quoteTextEl.textContent = NINETY_GOLDEN_DAYS_QUOTES[this.quoteIndex];
+        }
+      }, 6500);
+    }
   }
 
   public refresh(): void {
@@ -143,11 +147,11 @@ export class HomeWorkbench {
       this.unsubscribePulse();
       this.unsubscribePulse = null;
     }
-    if (this.toastTimer !== null) {
+    if (this.toastTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
-    if (this.quoteTimer !== null) {
+    if (this.quoteTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(this.quoteTimer);
       this.quoteTimer = null;
     }
@@ -159,16 +163,20 @@ export class HomeWorkbench {
   }
 
   private filterGames(save: SaveData): WorkbenchGameSpec[] {
+    const allLookup = new Map<StreetGameId, WorkbenchGameSpec>([
+      ...WORKBENCH_GAMES.map((g): [StreetGameId, WorkbenchGameSpec] => [g.id, g]),
+      [PROTOCOL_WORKBENCH_GAME.id, PROTOCOL_WORKBENCH_GAME],
+    ]);
+
     if (this.activeNav === 'recent') {
-      const byId = new Map(WORKBENCH_GAMES.map((g) => [g.id, g]));
       return save.recentGames
-        .map((id) => byId.get(id as StreetGameId))
+        .map((id) => allLookup.get(id as StreetGameId))
         .filter((g): g is WorkbenchGameSpec => Boolean(g));
     }
 
     if (this.activeNav === 'favorites') {
       const favSet = new Set(save.favoriteGames);
-      return WORKBENCH_GAMES.filter((g) => favSet.has(g.id));
+      return [...WORKBENCH_GAMES, PROTOCOL_WORKBENCH_GAME].filter((g) => favSet.has(g.id));
     }
 
     let list = [...WORKBENCH_GAMES];
@@ -215,6 +223,7 @@ export class HomeWorkbench {
     const visitors = Math.max(0, Math.round(stats.totalVisitors));
     const onlineNow = Math.max(0, Math.round(stats.onlineNow));
     const totalRounds = Math.max(0, Math.round(stats.totalRounds));
+    const minutesSaved = Math.max(0, Math.round(stats.minutesSaved ?? totalRounds * 2));
 
     return `
       <section class="wb-pulse-bar" data-testid="live-pulse-bar" aria-label="Live Gully Pulse">
@@ -236,6 +245,10 @@ export class HomeWorkbench {
               <strong data-pulse-field="rounds">${totalRounds}</strong> Rounds Played
             </span>
             <span class="wb-pulse-sep" aria-hidden="true">·</span>
+            <span class="wb-pulse-metric wb-pulse-saved" data-testid="live-pulse-minutes-saved">
+              <strong data-pulse-field="minutesSaved">${minutesSaved}</strong> Mins of 1998 Saved
+            </span>
+            <span class="wb-pulse-sep" aria-hidden="true">·</span>
             <span class="wb-pulse-metric wb-pulse-trending" data-testid="live-pulse-trending">
               Trending: <strong data-pulse-field="trending">${escapeHtml(trendingLabel)}</strong>
             </span>
@@ -249,34 +262,163 @@ export class HomeWorkbench {
     `;
   }
 
-  private renderNinetyStorySection(): string {
+  private renderProtocolPreviewScene(): string {
+    return `
+      <div class="wb-hero-preview" data-testid="protocol-preview-scene" aria-hidden="true">
+        <div class="wb-preview-hud">
+          <span class="wb-preview-tag">1998 · 5:30 PM</span>
+          <span class="wb-preview-tag wb-preview-tag--gold">16-BIT · 3 STAGES</span>
+        </div>
+        <svg class="wb-preview-svg" viewBox="0 0 320 180" shape-rendering="crispEdges">
+          <defs>
+            <linearGradient id="gp-hero-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#121214" />
+              <stop offset="55%" stop-color="#221728" />
+              <stop offset="100%" stop-color="#3b232a" />
+            </linearGradient>
+            <radialGradient id="gp-hero-lamp" cx="50%" cy="20%" r="75%">
+              <stop offset="0%" stop-color="#facc15" stop-opacity="0.34" />
+              <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.12" />
+              <stop offset="100%" stop-color="#121214" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+
+          <!-- Twilight 90s skyline -->
+          <rect width="320" height="180" fill="url(#gp-hero-sky)" />
+          <polygon points="150,136 254,28 272,28 320,136" fill="url(#gp-hero-lamp)" />
+
+          <!-- Terraces & Yagi TV antenna -->
+          <path d="M0 136 V104 H36 V92 H74 V110 H126 V96 H178 V114 H232 V102 H284 V90 H320 V136 Z" fill="#141418" />
+          <rect x="52" y="70" width="2" height="22" fill="#3f3f46" />
+          <rect x="44" y="74" width="18" height="2" fill="#3f3f46" />
+          <rect x="46" y="79" width="14" height="2" fill="#3f3f46" />
+          <rect x="148" y="104" width="5" height="6" fill="#facc15" opacity="0.45" />
+          <rect x="157" y="104" width="5" height="6" fill="#facc15" opacity="0.28" />
+
+          <!-- Sodium streetlamp post -->
+          <rect x="268" y="26" width="4" height="112" fill="#27272a" />
+          <rect x="248" y="26" width="24" height="4" fill="#3f3f46" />
+          <rect x="248" y="30" width="10" height="4" fill="#fef08a" class="wb-preview-lamp-bulb" />
+
+          <!-- Asphalt street & chalk hopscotch -->
+          <rect x="0" y="136" width="320" height="44" fill="#18181b" />
+          <rect x="0" y="136" width="320" height="2" fill="#3f3f46" />
+          <rect x="20" y="152" width="18" height="2" fill="#facc15" opacity="0.35" />
+          <rect x="48" y="152" width="18" height="2" fill="#facc15" opacity="0.35" />
+          <rect x="122" y="156" width="24" height="2" fill="#fafafa" opacity="0.22" />
+          <rect x="180" y="150" width="16" height="10" fill="none" stroke="#facc15" stroke-width="1.2" opacity="0.28" />
+
+          <!-- Gully Kid '98 (handkerchief headband + wooden Danda) -->
+          <g class="wb-preview-hero-sprite">
+            <!-- Shadow -->
+            <rect x="52" y="138" width="24" height="4" fill="#09090b" opacity="0.7" />
+            <!-- Shoes & legs -->
+            <rect x="56" y="132" width="6" height="6" fill="#fafafa" />
+            <rect x="66" y="132" width="6" height="6" fill="#fafafa" />
+            <rect x="57" y="120" width="5" height="12" fill="#3b82f6" />
+            <rect x="66" y="120" width="5" height="12" fill="#2563eb" />
+            <!-- Torso -->
+            <rect x="55" y="102" width="18" height="18" fill="#facc15" />
+            <rect x="59" y="106" width="10" height="10" fill="#ea580c" />
+            <!-- Head & 90s headband -->
+            <rect x="56" y="84" width="16" height="18" fill="#fdba74" />
+            <rect x="56" y="82" width="16" height="5" fill="#18181b" />
+            <rect x="54" y="87" width="18" height="4" fill="#ef4444" />
+            <rect x="48" y="89" width="6" height="3" fill="#ef4444" />
+            <rect x="68" y="92" width="3" height="3" fill="#121214" />
+            <!-- Wooden Danda Stick -->
+            <rect x="72" y="107" width="24" height="4" fill="#d97706" />
+            <rect x="92" y="106" width="6" height="6" fill="#fbbf24" />
+          </g>
+
+          <!-- Floating ₹1 Orange Ice-Stick Powerup -->
+          <g class="wb-preview-icestick">
+            <rect x="148" y="72" width="18" height="18" fill="#facc15" opacity="0.16" />
+            <rect x="153" y="70" width="8" height="15" fill="#fb923c" />
+            <rect x="155" y="72" width="3" height="10" fill="#fed7aa" />
+            <rect x="156" y="85" width="2" height="7" fill="#fde68a" />
+          </g>
+
+          <!-- Collectible glass marbles -->
+          <rect x="116" y="122" width="6" height="6" fill="#4ade80" />
+          <rect x="117" y="123" width="2" height="2" fill="#ffffff" />
+          <rect x="134" y="114" width="6" height="6" fill="#38bdf8" />
+          <rect x="135" y="115" width="2" height="2" fill="#ffffff" />
+
+          <!-- Rogue Scroll Bots -->
+          <g class="wb-preview-bot-1">
+            <rect x="196" y="100" width="24" height="28" fill="#27272a" stroke="#f87171" stroke-width="1.5" />
+            <rect x="200" y="104" width="16" height="14" fill="#121214" />
+            <rect x="203" y="108" width="4" height="4" fill="#f87171" />
+            <rect x="209" y="108" width="4" height="4" fill="#f87171" />
+            <rect x="202" y="114" width="12" height="2" fill="#a1a1aa" />
+            <rect x="215" y="96" width="7" height="7" fill="#ef4444" />
+          </g>
+
+          <!-- Giant Notification Bell Boss Silhouette -->
+          <g class="wb-preview-bell-boss">
+            <rect x="244" y="58" width="36" height="36" fill="#f87171" opacity="0.12" />
+            <rect x="252" y="64" width="20" height="4" fill="#facc15" />
+            <rect x="248" y="68" width="28" height="18" fill="#eab308" stroke="#121214" stroke-width="1.5" />
+            <rect x="244" y="84" width="36" height="5" fill="#facc15" />
+            <rect x="258" y="89" width="8" height="5" fill="#f87171" />
+            <rect x="253" y="74" width="5" height="4" fill="#ef4444" />
+            <rect x="266" y="74" width="5" height="4" fill="#ef4444" />
+            <rect x="272" y="60" width="10" height="10" fill="#ef4444" />
+          </g>
+        </svg>
+      </div>
+    `;
+  }
+
+  private renderNinetyStorySection(save: SaveData): string {
     const quote =
       NINETY_GOLDEN_DAYS_QUOTES[this.quoteIndex % NINETY_GOLDEN_DAYS_QUOTES.length];
+    const protocolPlays = Math.max(
+      0,
+      Math.round(this.pulseStats.perGame['gully-protocol'] ?? 0),
+    );
+    const bestTimeSec =
+      save.protocolBestTimeMs !== null
+        ? `${(save.protocolBestTimeMs / 1000).toFixed(1)}s`
+        : null;
 
-    const chaptersHtml = NINETY_STORY_CHAPTERS.map((chapter, idx) => {
-      const gameAccent = getWorkbenchGameById(chapter.gameId).accentColor;
-      const isActiveMood = this.activeMoodId === chapter.mood.moodId;
+    const personalBestHtml = save.protocolCleared
+      ? `<span class="wb-protocol-best-badge" data-testid="protocol-best-badge">🏆 Cleared${
+          bestTimeSec ? ` · ${bestTimeSec}` : ''
+        }${save.protocolBestScore > 0 ? ` · ${save.protocolBestScore} pts` : ''}</span>`
+      : '';
+
+    const episodesHtml = PROTOCOL_EPISODES.map((ep) => {
+      const isActive = this.activeMoodId === ep.mood.moodId;
       return `
         <article
-          class="wb-story-chapter ${isActiveMood ? 'wb-story-chapter--mood' : ''}"
-          data-testid="story-chapter-${escapeHtml(chapter.gameId)}"
-          data-story-mood="${escapeHtml(chapter.mood.moodId)}"
-          data-story-mood-label="${escapeHtml(chapter.mood.moodLabel)}"
-          style="--chapter-accent: ${escapeHtml(gameAccent)};"
+          class="wb-story-episode ${isActive ? 'wb-story-episode--active' : ''}"
+          data-testid="story-episode-${ep.stage}"
+          data-episode-stage="${ep.stage}"
+          data-story-mood="${escapeHtml(ep.mood.moodId)}"
+          data-story-mood-label="${escapeHtml(ep.mood.moodLabel)}"
+          tabindex="0"
+          style="--episode-accent: ${escapeHtml(ep.accentColor)};"
         >
-          <div class="wb-story-chapter-top">
-            <span class="wb-story-step-dot" aria-hidden="true">0${idx + 1}</span>
-            <h3 class="wb-story-chapter-title">${escapeHtml(chapter.headline)}</h3>
+          <div class="wb-episode-top">
+            <span class="wb-episode-num">EP ${escapeHtml(ep.episodeNumber)}</span>
+            <span class="wb-episode-venue">${escapeHtml(ep.venueLabel)}</span>
           </div>
-          <p class="wb-story-chapter-desc">${escapeHtml(chapter.description)}</p>
-          <div class="wb-story-chapter-foot">
+          <h3 class="wb-episode-title">${escapeHtml(ep.title)}</h3>
+          <div class="wb-episode-subject">${escapeHtml(ep.highlightSubject)}</div>
+          <p class="wb-episode-desc">${escapeHtml(ep.description)}</p>
+          <div class="wb-episode-tip" data-testid="episode-tip-${ep.stage}">
+            ${escapeHtml(ep.memoryTip)}
+          </div>
+          <div class="wb-episode-foot">
             <button
               type="button"
-              class="wb-story-cta"
-              data-testid="story-play-${escapeHtml(chapter.gameId)}"
-              data-story-game="${escapeHtml(chapter.gameId)}"
+              class="wb-episode-jump-btn"
+              data-testid="episode-jump-${ep.stage}"
+              data-episode-jump="${ep.stage}"
             >
-              ${escapeHtml(chapter.ctaLabel)}
+              ${escapeHtml(ep.ctaLabel)}
             </button>
           </div>
         </article>
@@ -299,28 +441,59 @@ export class HomeWorkbench {
         data-testid="ninety-story-section"
         aria-label="${escapeHtml(NINETY_STORY_HEADING)}"
       >
-        <div class="wb-story-header">
-          <div class="wb-story-heading-group">
-            <span class="wb-story-kicker">${escapeHtml(NINETY_STORY_KICKER)}</span>
-            <h1 class="wb-story-title">${escapeHtml(NINETY_STORY_HEADING)}</h1>
+        <div class="wb-protocol-hero" data-testid="protocol-hero">
+          <div class="wb-hero-copy-col">
+            <div class="wb-story-heading-group">
+              <span class="wb-story-kicker">${escapeHtml(NINETY_STORY_KICKER)}</span>
+              <h1 class="wb-story-title">${escapeHtml(NINETY_STORY_HEADING)}</h1>
+            </div>
+            <p class="wb-hero-lead">"${escapeHtml(NINETY_STORY_LEAD)}"</p>
+            <p class="wb-story-subhead">${escapeHtml(NINETY_STORY_SUBHEAD)}</p>
+
+            <div class="wb-hero-meta-row">
+              <span class="wb-hero-pill">3 Episodes · ~2 Min</span>
+              <span class="wb-plays-pill" data-testid="card-plays-gully-protocol">${protocolPlays} ${
+                protocolPlays === 1 ? 'play' : 'plays'
+              }</span>
+              ${personalBestHtml}
+            </div>
+
+            <div class="wb-golden-quote" data-testid="golden-days-quote">
+              <span class="wb-golden-quote-tag">Golden Days</span>
+              <span class="wb-golden-quote-text" data-testid="golden-days-quote-text">${escapeHtml(quote)}</span>
+            </div>
+
+            <div class="wb-hero-cta-row">
+              <button
+                type="button"
+                class="wb-btn-gold wb-hero-play-btn"
+                data-testid="play-protocol-hero-btn"
+              >
+                <span>${escapeHtml(NINETY_STORY_CTA_LABEL)}</span>
+                <kbd class="keycap-badge keycap-badge--dark">0</kbd>
+              </button>
+              <button
+                type="button"
+                class="wb-btn-gold-outline wb-story-share-btn"
+                data-testid="story-share-btn"
+              >
+                Share With Your 90s Gang
+              </button>
+            </div>
           </div>
-          <p class="wb-story-subhead">${escapeHtml(NINETY_STORY_SUBHEAD)}</p>
-          <div class="wb-golden-quote" data-testid="golden-days-quote">
-            <span class="wb-golden-quote-tag">Golden Days</span>
-            <span class="wb-golden-quote-text" data-testid="golden-days-quote-text">${escapeHtml(quote)}</span>
-          </div>
+
+          ${this.renderProtocolPreviewScene()}
         </div>
-        <div class="wb-story-timeline">${chaptersHtml}</div>
+
+        <div class="wb-episodes-wrap">
+          <div class="wb-episodes-head">
+            <span class="wb-episodes-kicker">INTERACTIVE 3-EPISODE ARC</span>
+            <span class="wb-episodes-hint">Hover or tap an episode to shift the 90s dusk mood</span>
+          </div>
+          <div class="wb-story-episodes" data-testid="story-episodes">${episodesHtml}</div>
+        </div>
+
         <div class="wb-lifestyle-grid" data-testid="lifestyle-cards">${lifestyleHtml}</div>
-        <div class="wb-story-share-bar">
-          <div class="wb-story-share-copy">
-            <span class="wb-story-share-kicker">Roll Call</span>
-            <span class="wb-story-share-text">Tag the friends who never left the lane until the streetlights came on.</span>
-          </div>
-          <button type="button" class="wb-btn-gold-outline wb-story-share-btn" data-testid="story-share-btn">
-            Share With Your 90s Gang
-          </button>
-        </div>
       </section>
     `;
   }
@@ -546,7 +719,7 @@ export class HomeWorkbench {
         ? 'No favorite street games pinned yet'
         : 'No matching street games';
     const sub = isRecent
-      ? 'Launch any classic from Home and your last 4 games will appear right here.'
+      ? 'Launch any classic from Home and your last played games will appear right here.'
       : isFav
         ? 'Tap the ★ star on any game card to pin your go-to 90s favorites.'
         : 'Clear a filter chip or switch categories to see all 4 classics.';
@@ -563,7 +736,7 @@ export class HomeWorkbench {
   }
 
   private render(): void {
-    const scrollY = window.scrollY;
+    const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
     this.pulseStats = livePulse.getStats();
     const save = this.storage.load();
     const dateKey = getLocalDateKey();
@@ -596,8 +769,7 @@ export class HomeWorkbench {
     }).join('');
 
     const filterChipsHtml = WORKBENCH_QUICK_FILTERS.map((chip) => {
-      const isActive =
-        this.activeNav === 'home' && this.activeChip === chip.id;
+      const isActive = this.activeNav === 'home' && this.activeChip === chip.id;
       return `
         <button
           type="button"
@@ -634,9 +806,9 @@ export class HomeWorkbench {
         <div class="wb-brand">
           <div class="wb-brand-row">
             <span class="wb-brand-title">GULLY LEGENDS</span>
-            <span class="wb-brand-pill">90s Edition</span>
+            <span class="wb-brand-pill">90s Arcade</span>
           </div>
-          <span class="wb-brand-sub">4 Classic Street Games · Pocket Workbench</span>
+          <span class="wb-brand-sub">1998 Story + 4 Street Classics</span>
         </div>
 
         <nav class="wb-nav-group" aria-label="Primary Navigation">
@@ -669,6 +841,12 @@ export class HomeWorkbench {
 
         <div class="wb-nav-group">
           <div class="wb-nav-kicker">QUICK MODES</div>
+          <button type="button" class="wb-nav-item" data-testid="quick-protocol">
+            <span class="wb-nav-label">1998 Story</span>
+            <span class="wb-nav-badge ${save.protocolCleared ? 'wb-nav-badge--done' : 'wb-nav-badge--gold'}">
+              ${save.protocolCleared ? 'Cleared ✓' : '3 Ep'}
+            </span>
+          </button>
           <button type="button" class="wb-nav-item" data-testid="quick-daily">
             <span class="wb-nav-label">Daily Trick-Shot</span>
             <span class="wb-nav-badge ${dailyCleared ? 'wb-nav-badge--done' : 'wb-nav-badge--gold'}">
@@ -705,6 +883,11 @@ export class HomeWorkbench {
 
       <main class="wb-workspace">
         <header class="wb-topbar">
+          <div class="wb-topbar-brand" data-testid="topbar-brand">
+            <span class="wb-topbar-brand-dot" aria-hidden="true"></span>
+            <span>GULLY LEGENDS · 90s Arcade</span>
+          </div>
+
           <button
             type="button"
             class="wb-search-btn"
@@ -715,7 +898,7 @@ export class HomeWorkbench {
                 <circle cx="11" cy="11" r="8"></circle>
                 <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
               </svg>
-              <span>Search games, rivals, modes...</span>
+              <span>Search games or chapters...</span>
             </span>
             <kbd class="keycap-badge">Ctrl K</kbd>
           </button>
@@ -726,11 +909,11 @@ export class HomeWorkbench {
             type="button"
             class="wb-ambience-btn ${ambienceOn ? 'wb-ambience-btn--active' : ''}"
             data-testid="ambience-btn"
-            aria-label="Toggle 90s Evening Ambience"
+            aria-label="Toggle Dusk Audio"
             aria-pressed="${ambienceOn ? 'true' : 'false'}"
           >
             <span aria-hidden="true">🌙</span>
-            <span class="wb-ambience-text">${ambienceOn ? 'Dusk Audio On' : '90s Dusk Audio'}</span>
+            <span class="wb-ambience-text">${ambienceOn ? 'Dusk Audio On' : 'Dusk Audio'}</span>
           </button>
 
           <button
@@ -751,14 +934,14 @@ export class HomeWorkbench {
 
         ${this.renderLivePulseBar(this.pulseStats)}
 
-        ${this.activeNav === 'home' ? this.renderNinetyStorySection() : ''}
+        ${this.activeNav === 'home' ? this.renderNinetyStorySection(save) : ''}
 
         <div class="wb-section-header">
           <h2 class="wb-section-title" data-testid="wb-section-title">${escapeHtml(
             this.getSectionHeading(visibleGames.length),
           )}</h2>
           <span class="wb-kbd-tip">
-            Press <kbd class="keycap-badge">1</kbd>–<kbd class="keycap-badge">4</kbd> to play
+            Press <kbd class="keycap-badge">0</kbd> Story · <kbd class="keycap-badge">1</kbd>–<kbd class="keycap-badge">4</kbd> Classics
           </span>
         </div>
 
@@ -839,7 +1022,7 @@ export class HomeWorkbench {
 
     this.bindEvents(save);
     void this.loadLeaderboard(this.activeLeaderboardTab);
-    if (window.scrollY !== scrollY) {
+    if (typeof window !== 'undefined' && window.scrollY !== scrollY) {
       window.scrollTo(0, scrollY);
     }
   }
@@ -877,6 +1060,20 @@ export class HomeWorkbench {
         this.audio.playUiTap();
         this.mobileCatsExpanded = !this.mobileCatsExpanded;
         this.render();
+      });
+
+    this.container
+      .querySelector('[data-testid="quick-protocol"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onLaunchGame('gully-protocol', 'story', { startStage: 1 });
+      });
+
+    this.container
+      .querySelector('[data-testid="play-protocol-hero-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onLaunchGame('gully-protocol', 'story', { startStage: 1 });
       });
 
     this.container
@@ -1010,47 +1207,40 @@ export class HomeWorkbench {
 
     this.container
       .querySelectorAll<HTMLElement>('[data-story-mood]')
-      .forEach((chapterEl) => {
-        const activateChapterMood = (): void => {
-          const moodId = chapterEl.dataset.storyMood;
-          const chapter = NINETY_STORY_CHAPTERS.find((c) => c.mood.moodId === moodId);
-          if (!chapter) return;
-          this.activeMoodId = chapter.mood.moodId;
+      .forEach((episodeEl) => {
+        const activateEpisodeMood = (): void => {
+          const moodId = episodeEl.dataset.storyMood;
+          const episode = PROTOCOL_EPISODES.find((ep) => ep.mood.moodId === moodId);
+          if (!episode) return;
+          this.activeMoodId = episode.mood.moodId;
           this.container
             .querySelectorAll<HTMLElement>('[data-story-mood]')
             .forEach((el) => {
               el.classList.toggle(
-                'wb-story-chapter--mood',
-                el.dataset.storyMood === chapter.mood.moodId,
+                'wb-story-episode--active',
+                el.dataset.storyMood === episode.mood.moodId,
               );
             });
-          this.callbacks.onStoryMoodChange?.(chapter.mood);
+          this.callbacks.onStoryMoodChange?.(episode.mood);
         };
-        chapterEl.addEventListener('mouseenter', activateChapterMood);
-        chapterEl.addEventListener('focusin', activateChapterMood);
-        chapterEl.addEventListener('click', (e) => {
-          if ((e.target as HTMLElement | null)?.closest('button[data-story-game]')) {
+        episodeEl.addEventListener('mouseenter', activateEpisodeMood);
+        episodeEl.addEventListener('focusin', activateEpisodeMood);
+        episodeEl.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement | null)?.closest('button[data-episode-jump]')) {
             return;
           }
-          activateChapterMood();
+          activateEpisodeMood();
         });
       });
 
     this.container
-      .querySelectorAll<HTMLButtonElement>('button[data-story-game]')
+      .querySelectorAll<HTMLButtonElement>('button[data-episode-jump]')
       .forEach((btn) => {
         btn.addEventListener('click', () => {
-          const gameId = btn.dataset.storyGame as StreetGameId | undefined;
-          if (!gameId) return;
+          const rawStage = Number(btn.dataset.episodeJump);
+          const stage: 1 | 2 | 3 = rawStage === 2 ? 2 : rawStage === 3 ? 3 : 1;
           this.audio.playUiTap();
-          if (gameId === 'goli') {
-            this.callbacks.onLaunchGame('goli', 'story', {
-              mode: 'rival',
-              rivalId: getNextUnlockedRivalId(save),
-            });
-          } else {
-            this.callbacks.onLaunchGame(gameId, 'story');
-          }
+          this.callbacks.onLaunchGame('gully-protocol', 'story', { startStage: stage });
         });
       });
 
@@ -1067,6 +1257,8 @@ export class HomeWorkbench {
               mode: 'rival',
               rivalId: getNextUnlockedRivalId(save),
             });
+          } else if (gameId === 'gully-protocol') {
+            this.callbacks.onLaunchGame('gully-protocol', source, { startStage: 1 });
           } else {
             this.callbacks.onLaunchGame(gameId, source);
           }
@@ -1187,9 +1379,11 @@ export class HomeWorkbench {
   }
 
   private applyLivePulseStats(stats: LivePulseStats): void {
-    const scrollY = window.scrollY;
+    const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
     const isLive = stats.source === 'live';
     const trendingLabel = getTrendingGameLabel(stats.trendingGame);
+    const totalRounds = Math.max(0, Math.round(stats.totalRounds));
+    const minutesSaved = Math.max(0, Math.round(stats.minutesSaved ?? totalRounds * 2));
 
     const visitorsEl = this.container.querySelector<HTMLElement>(
       '[data-pulse-field="visitors"]',
@@ -1207,7 +1401,13 @@ export class HomeWorkbench {
       '[data-pulse-field="rounds"]',
     );
     if (roundsEl) {
-      roundsEl.textContent = String(Math.max(0, Math.round(stats.totalRounds)));
+      roundsEl.textContent = String(totalRounds);
+    }
+    const minutesSavedEl = this.container.querySelector<HTMLElement>(
+      '[data-pulse-field="minutesSaved"]',
+    );
+    if (minutesSavedEl) {
+      minutesSavedEl.textContent = String(minutesSaved);
     }
     const trendingEl = this.container.querySelector<HTMLElement>(
       '[data-pulse-field="trending"]',
@@ -1224,12 +1424,15 @@ export class HomeWorkbench {
       sourceEl.classList.toggle('wb-pulse-source--local', !isLive);
     }
 
-    for (const game of WORKBENCH_GAMES) {
+    for (const gameId of [
+      'gully-protocol',
+      ...WORKBENCH_GAMES.map((g) => g.id),
+    ] as StreetGameId[]) {
       const playsEl = this.container.querySelector<HTMLElement>(
-        `[data-testid="card-plays-${game.id}"]`,
+        `[data-testid="card-plays-${gameId}"]`,
       );
       if (playsEl) {
-        const count = Math.max(0, Math.round(stats.perGame[game.id] ?? 0));
+        const count = Math.max(0, Math.round(stats.perGame[gameId] ?? 0));
         playsEl.textContent = `${count} ${count === 1 ? 'play' : 'plays'}`;
       }
     }
@@ -1258,7 +1461,7 @@ export class HomeWorkbench {
       }
     }
 
-    if (window.scrollY !== scrollY) {
+    if (typeof window !== 'undefined' && window.scrollY !== scrollY) {
       window.scrollTo(0, scrollY);
     }
   }
@@ -1319,7 +1522,7 @@ export class HomeWorkbench {
       copied = false;
     }
 
-    if (!copied) {
+    if (!copied && typeof document !== 'undefined') {
       const textarea = document.createElement('textarea');
       textarea.value = text;
       textarea.setAttribute('readonly', 'true');
@@ -1344,7 +1547,7 @@ export class HomeWorkbench {
 
   private showToast(message: string): void {
     this.container.querySelector('[data-testid="hub-toast"]')?.remove();
-    if (this.toastTimer !== null) {
+    if (this.toastTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
@@ -1355,9 +1558,11 @@ export class HomeWorkbench {
     toast.textContent = message;
     this.container.appendChild(toast);
 
-    this.toastTimer = window.setTimeout(() => {
-      toast.remove();
-      this.toastTimer = null;
-    }, 2200);
+    if (typeof window !== 'undefined') {
+      this.toastTimer = window.setTimeout(() => {
+        toast.remove();
+        this.toastTimer = null;
+      }, 2200);
+    }
   }
 }

@@ -55,7 +55,7 @@ export interface WorkbenchGameSpec {
   localAlias: string;
   categoryId: Exclude<WorkbenchCategoryId, 'all'>;
   categoryLabel: string;
-  shortcutKey: '1' | '2' | '3' | '4';
+  shortcutKey: '0' | '1' | '2' | '3' | '4';
   accentColor: string;
   memoryLine: string;
   howItWorks: [WorkbenchGameStep, WorkbenchGameStep, WorkbenchGameStep];
@@ -63,6 +63,42 @@ export interface WorkbenchGameSpec {
   filters: Array<Exclude<WorkbenchQuickFilterId, 'all' | 'most-played' | 'favorites'>>;
   rulesSummary: string[];
 }
+
+export const PROTOCOL_WORKBENCH_GAME: WorkbenchGameSpec = {
+  id: 'gully-protocol',
+  title: 'GULLY PROTOCOL: 1998',
+  localAlias: '3-Stage Story Arc',
+  categoryId: 'action-dodge',
+  categoryLabel: 'Story Side-Scroller',
+  shortcutKey: '0',
+  accentColor: '#facc15',
+  memoryLine:
+    '1998, 5:30 PM — no Wi-Fi, no battery warnings, just Gully Kid ’98 vs Rogue Scroll Bots until the 6:30 PM streetlights glowed.',
+  howItWorks: [
+    {
+      step: '1',
+      title: 'Back Lane Sprint',
+      detail: 'Jump puddles & Danda-smash Scroll Bots across 4:30 PM back lanes',
+    },
+    {
+      step: '2',
+      title: '₹1 Ice-Stick Rush',
+      detail: 'Snag Orange Ice-Sticks for 6s Sugar Rush invincibility & marble magnetism',
+    },
+    {
+      step: '3',
+      title: 'Unplug Bell Boss',
+      detail: 'Whack 5 golden counter-orbs back at the Giant Notification Bell',
+    },
+  ],
+  controlPills: ['Space / Jump', 'X / Danda Smash', '~2 Min Story'],
+  filters: ['quick-rounds'],
+  rulesSummary: [
+    'Space / ArrowUp / W jumps and double-jumps with 100ms coyote time and 120ms buffer.',
+    'X / ArrowRight / Tap swings your wooden Danda to shatter Scroll Bots & deflect boss orbs.',
+    'Clear all 3 episodes under the 6:15 PM sodium lamps to earn +150 Street Coins.',
+  ],
+};
 
 export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
   {
@@ -255,6 +291,9 @@ export const GULLY_90S_FACTS: readonly string[] = [
 ];
 
 export function getWorkbenchGameById(id: StreetGameId): WorkbenchGameSpec {
+  if (id === 'gully-protocol') {
+    return PROTOCOL_WORKBENCH_GAME;
+  }
   return WORKBENCH_GAMES.find((g) => g.id === id) ?? WORKBENCH_GAMES[0];
 }
 
@@ -382,10 +421,19 @@ export function renderGameEmblemSvg(gameId: StreetGameId, size = 40): string {
         <line x1="16" y1="21" x2="16" y2="25" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
       </svg>`;
     case 'gully-protocol':
-      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#facc15" stroke-width="1.5"/>
-        <circle cx="16" cy="11" r="4.5" fill="#facc15"/>
-        <rect x="11" y="17" width="10" height="9" rx="2" fill="#fb923c"/>
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" shape-rendering="crispEdges" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#121214" stroke="#facc15" stroke-width="1.5"/>
+        <circle cx="24" cy="8" r="5" fill="#facc15" opacity="0.22"/>
+        <rect x="23" y="6" width="3" height="2" fill="#fef08a"/>
+        <rect x="25" y="8" width="2" height="19" fill="#3f3f46"/>
+        <rect x="8" y="9" width="8" height="2" fill="#ef4444"/>
+        <rect x="6" y="10" width="2" height="2" fill="#ef4444"/>
+        <rect x="9" y="11" width="6" height="5" fill="#fde68a"/>
+        <rect x="8" y="16" width="8" height="6" fill="#facc15"/>
+        <rect x="16" y="15" width="7" height="2" fill="#fb923c"/>
+        <rect x="9" y="22" width="2" height="5" fill="#3b82f6"/>
+        <rect x="13" y="22" width="2" height="5" fill="#3b82f6"/>
+        <rect x="5" y="27" width="22" height="1" fill="#3f3f46"/>
       </svg>`;
   }
 }

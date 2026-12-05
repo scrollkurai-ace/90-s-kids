@@ -12,10 +12,12 @@ export interface BackdropMoodConfig {
 
 const DEFAULT_MOODS: Record<string, { duskHue: string; lampIntensity: number }> = {
   '4:15': { duskHue: 'rgba(245, 158, 11, 0.14)', lampIntensity: 0.72 },
+  '4:30': { duskHue: 'rgba(245, 158, 11, 0.16)', lampIntensity: 0.72 },
   '4:45': { duskHue: 'rgba(234, 88, 12, 0.13)', lampIntensity: 0.85 },
   '5:15': { duskHue: 'rgba(217, 119, 6, 0.15)', lampIntensity: 0.96 },
+  '5:30': { duskHue: 'rgba(251, 146, 60, 0.20)', lampIntensity: 0.98 },
   '5:45': { duskHue: 'rgba(250, 204, 21, 0.17)', lampIntensity: 1.15 },
-  '6:15': { duskHue: 'rgba(250, 204, 21, 0.12)', lampIntensity: 1.0 },
+  '6:15': { duskHue: 'rgba(250, 204, 21, 0.14)', lampIntensity: 1.24 },
 };
 
 interface FireflyParticle {
@@ -87,7 +89,9 @@ export class NostalgiaBackdrop {
     this.resizeCanvas();
     this.seedParticles(28);
 
-    window.addEventListener('resize', this.onResize);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onResize);
+    }
     if (this.reducedMotionQuery && typeof this.reducedMotionQuery.addEventListener === 'function') {
       this.reducedMotionQuery.addEventListener('change', this.onMotionChange);
     }
@@ -135,7 +139,9 @@ export class NostalgiaBackdrop {
     if (this.destroyed) return;
     this.destroyed = true;
     this.stopLoop();
-    window.removeEventListener('resize', this.onResize);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.onResize);
+    }
     if (this.reducedMotionQuery && typeof this.reducedMotionQuery.removeEventListener === 'function') {
       this.reducedMotionQuery.removeEventListener('change', this.onMotionChange);
     }
@@ -147,9 +153,12 @@ export class NostalgiaBackdrop {
   }
 
   private resizeCanvas(): void {
-    const w = Math.max(320, window.innerWidth || 1280);
-    const h = Math.max(320, window.innerHeight || 800);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w =
+      typeof window !== 'undefined' ? Math.max(320, window.innerWidth || 1280) : 1280;
+    const h =
+      typeof window !== 'undefined' ? Math.max(320, window.innerHeight || 800) : 800;
+    const dpr =
+      typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
     this.width = w;
     this.height = h;
     this.canvas.width = Math.round(w * dpr);
@@ -164,8 +173,12 @@ export class NostalgiaBackdrop {
     for (let i = 0; i < count; i++) {
       // Cluster ~60% near upper-right streetlamp cone and drift gently across gully
       const nearLamp = i % 5 !== 0;
-      const anchorX = nearLamp ? this.width * (0.58 + Math.random() * 0.36) : this.width * Math.random();
-      const anchorY = nearLamp ? this.height * (0.08 + Math.random() * 0.56) : this.height * Math.random();
+      const anchorX = nearLamp
+        ? this.width * (0.58 + Math.random() * 0.36)
+        : this.width * Math.random();
+      const anchorY = nearLamp
+        ? this.height * (0.08 + Math.random() * 0.56)
+        : this.height * Math.random();
       this.particles.push({
         x: anchorX,
         y: anchorY,
@@ -181,8 +194,15 @@ export class NostalgiaBackdrop {
   }
 
   private startLoop(): void {
-    if (this.rafId !== 0 || this.paused || this.destroyed) return;
-    this.lastTimestamp = performance.now();
+    if (
+      this.rafId !== 0 ||
+      this.paused ||
+      this.destroyed ||
+      typeof requestAnimationFrame !== 'function'
+    ) {
+      return;
+    }
+    this.lastTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const tick = (now: number): void => {
       if (this.paused || this.destroyed) {
         this.rafId = 0;
@@ -197,7 +217,7 @@ export class NostalgiaBackdrop {
   }
 
   private stopLoop(): void {
-    if (this.rafId !== 0) {
+    if (this.rafId !== 0 && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
@@ -283,7 +303,7 @@ export class NostalgiaBackdrop {
         </g>
       </svg>
 
-      <!-- 90s Neighborhood silhouette: terraces, Yagi TV antennas, power wires with sparrows, scooter, neem branch, streetlamp -->
+      <!-- 90s Neighborhood silhouette: terraces, Yagi TV antennas, water tank, power wires with sparrows, scooter, neem branch, streetlamp -->
       <svg class="nostalgia-skyline-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
         <defs>
           <radialGradient id="nostalgia-lamp-bulb" cx="50%" cy="50%" r="50%">
@@ -300,6 +320,13 @@ export class NostalgiaBackdrop {
           <ellipse cx="152" cy="86" rx="30" ry="12" transform="rotate(-12 152 86)" />
           <ellipse cx="204" cy="108" rx="24" ry="10" transform="rotate(14 204 108)" />
           <ellipse cx="48" cy="102" rx="28" ry="11" transform="rotate(20 48 102)" />
+        </g>
+
+        <!-- Distant drifting 90s kite silhouette -->
+        <g transform="translate(882 146) rotate(16)" fill="#18181b" stroke="#27272a" stroke-width="1.1" opacity="0.55">
+          <polygon points="0,-13 11,0 0,13 -11,0" />
+          <polygon points="0,13 4,20 -4,20" />
+          <path d="M0,20 Q-6,34 3,48" fill="none" stroke-dasharray="2 2" />
         </g>
 
         <!-- Overhead electric power lines & perched sparrows -->
@@ -320,10 +347,17 @@ export class NostalgiaBackdrop {
         <path
           d="M0 725 H155 V662 H245 V638 H365 V696 H520 V654 H670 V704 H855 V648 H1015 V694 H1185 V636 H1345 V675 H1440 V900 H0 Z"
           fill="#0c0c0e"
-          opacity="0.76"
+          opacity="0.78"
         />
 
-        <!-- Classic 90s Yagi rooftop TV antennas & overhead water tank -->
+        <!-- Classic rooftop overhead water tank -->
+        <g fill="#0c0c0e" opacity="0.78">
+          <rect x="895" y="616" width="48" height="24" rx="2" />
+          <rect x="903" y="640" width="6" height="10" />
+          <rect x="929" y="640" width="6" height="10" />
+        </g>
+
+        <!-- Classic 90s Yagi rooftop TV antennas -->
         <g stroke="#27272a" stroke-width="2" fill="none" opacity="0.75">
           <line x1="205" y1="662" x2="205" y2="594" />
           <line x1="184" y1="604" x2="226" y2="604" />
@@ -357,11 +391,11 @@ export class NostalgiaBackdrop {
         </g>
 
         <!-- Single tall sodium-vapor streetlamp (upper-right lamp origin) -->
-        <g opacity="0.9">
+        <g opacity="0.92">
           <path d="M1222 860 V206 Q1222 170 1184 166 L1110 158" stroke="#27272a" stroke-width="7" fill="none" stroke-linecap="round" />
           <ellipse cx="1104" cy="162" rx="18" ry="6" fill="#3f3f46" />
           <circle cx="1104" cy="168" r="44" fill="url(#nostalgia-lamp-bulb)" class="nostalgia-lamp-halo" />
-          <circle cx="1104" cy="167" r="6" fill="#fef08a" opacity="0.88" />
+          <circle cx="1104" cy="167" r="6" fill="#fef08a" opacity="0.9" />
         </g>
       </svg>
     `;
