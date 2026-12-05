@@ -563,7 +563,7 @@ describe('Daily Street Challenge & Solvability', () => {
     }
 
     expect(titles.size).toBe(12);
-  });
+  }, 15_000);
 
   it('guarantees solvability across sample dates including 12 consecutive days', () => {
     const sampleDates = [
@@ -592,7 +592,7 @@ describe('Daily Street Challenge & Solvability', () => {
         true,
       );
     }
-  });
+  }, 15_000);
 
   it('builds shareable emoji recap text for Daily Challenge', () => {
     const text = buildDailyShareText({

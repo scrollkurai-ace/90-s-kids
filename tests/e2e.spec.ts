@@ -77,6 +77,35 @@ async function getAnalyticsEvents(page: Page): Promise<RecordedEvent[]> {
   });
 }
 
+async function assertImageLoaded(img: Locator): Promise<void> {
+  await expect(img).toBeVisible();
+  await expect
+    .poll(async () =>
+      img.evaluate((el) => {
+        const image = el as HTMLImageElement;
+        return image.complete ? image.naturalWidth : 0;
+      }),
+    )
+    .toBeGreaterThan(0);
+}
+
+async function readIntroStorySeen(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('gully_legends_v1');
+    if (!raw) return false;
+    return (JSON.parse(raw) as { introStorySeen?: boolean }).introStorySeen === true;
+  });
+}
+
+async function dismissOpeningStoryIfVisible(page: Page): Promise<void> {
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  const modal = page.getByTestId('opening-story-modal');
+  if (await modal.isVisible()) {
+    await page.getByTestId('intro-skip-btn').click();
+    await expect(modal).toBeHidden();
+  }
+}
+
 async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   const metrics = await page.evaluate(() => ({
     docScrollWidth: document.documentElement.scrollWidth,
@@ -480,20 +509,89 @@ async function waitForGilliStrikeRingAndSmash(
     .toBe(true);
 }
 
-test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Episodes, frosted panels, 4 cards, Favorites/Recent persistence, Command Palette, shortcuts 1-4 & Locker', async ({
+test('Desktop (1280x800): Opening Story Curtain 3-beat flow & replay, Village backdrop, frosted panels, 90s Story Hero & 3 Episodes, illustrated 4 cards, Favorites/Recent persistence, Command Palette, shortcuts 1-4 & Locker', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
-  // Default landing opens HomeWorkbench (never auto-drops onto Rival #1)
+  // Default landing opens HomeWorkbench with Opening Story Curtain on first visit (!introStorySeen)
   const workbench = page.getByTestId('home-workbench');
+  const backdrop = page.getByTestId('nostalgia-backdrop');
   await expect(workbench).toBeVisible();
   await expect(page.getByTestId('game-canvas')).toHaveCount(0);
+
+  const storyModal = page.getByTestId('opening-story-modal');
+  const storyDialog = storyModal.locator('.os-dialog');
+  await expect(storyModal).toBeVisible();
+  await expect(storyDialog).toHaveAttribute('data-beat', '1');
+  await expect(backdrop).toHaveAttribute('data-mood', '4:30');
+  await expect(page.getByTestId('intro-time-pill')).toContainText('4:05 PM');
+  await expect(page.getByTestId('intro-beat-title')).toContainText(
+    'The School Bell & The Thinnai',
+  );
+  await expect(page.getByTestId('intro-skip-btn')).toContainText('Skip to Street');
+  await expect(page.getByTestId('intro-ambience-btn')).toBeVisible();
+  await expect(page.getByTestId('intro-prev-btn')).toBeDisabled();
+  await expect(page.getByTestId('intro-next-btn')).toBeVisible();
+  await expect(page.getByTestId('intro-dot-0')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('intro-dot-1')).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByTestId('intro-dot-2')).toHaveAttribute('aria-selected', 'false');
+  await assertImageLoaded(storyModal.locator('.os-art-slide--active img.os-art-img'));
+  await assertNoHorizontalOverflow(page);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/opening-story-beat1.png` });
+
+  // Step Next -> Beat 2 -> Next -> Beat 3
+  await page.getByTestId('intro-next-btn').click();
+  await expect(storyDialog).toHaveAttribute('data-beat', '2');
+  await expect(backdrop).toHaveAttribute('data-mood', '5:30');
+  await expect(page.getByTestId('intro-time-pill')).toContainText('5:15 PM');
+  await expect(page.getByTestId('intro-beat-title')).toContainText('Under the Neem Tree');
+  await expect(page.getByTestId('intro-prev-btn')).toBeEnabled();
+  await expect(page.getByTestId('intro-dot-1')).toHaveAttribute('aria-selected', 'true');
+  await assertImageLoaded(storyModal.locator('.os-art-slide--active img.os-art-img'));
+
+  await page.getByTestId('intro-next-btn').click();
+  await expect(storyDialog).toHaveAttribute('data-beat', '3');
+  await expect(backdrop).toHaveAttribute('data-mood', '6:15');
+  await expect(page.getByTestId('intro-time-pill')).toContainText('6:15 PM');
+  await expect(page.getByTestId('intro-beat-title')).toContainText(
+    'Before the Streetlights Hum',
+  );
+  await expect(page.getByTestId('intro-next-btn')).toBeHidden();
+  await expect(page.getByTestId('intro-dot-2')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('intro-explore-btn')).toBeVisible();
+  await expect(page.getByTestId('intro-play-story-btn')).toBeVisible();
+  await assertImageLoaded(storyModal.locator('.os-art-slide--active img.os-art-img'));
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/opening-story-beat3.png` });
+
+  // Explore Games dismisses curtain & persists introStorySeen: true across reloads
+  await page.getByTestId('intro-explore-btn').click();
+  await expect(storyModal).toBeHidden();
+  expect(await readIntroStorySeen(page)).toBe(true);
+
+  await page.reload();
+  await expect(workbench).toBeVisible();
+  await expect(storyModal).toHaveCount(0);
+  await expect(backdrop).toHaveAttribute('data-mood', '6:15');
+
+  // Replay 90s Story button reopens curtain at Beat 1, and Skip to Street dismisses it cleanly
+  const replayIntroBtn = page.getByTestId('replay-intro-btn');
+  await expect(replayIntroBtn).toBeVisible();
+  await expect(replayIntroBtn).toContainText('Replay 90s Story');
+  await replayIntroBtn.click();
+  await expect(storyModal).toBeVisible();
+  await expect(storyDialog).toHaveAttribute('data-beat', '1');
+  await page.getByTestId('intro-skip-btn').click();
+  await expect(storyModal).toBeHidden();
+  await expect(backdrop).toHaveAttribute('data-mood', '6:15');
+  await page.evaluate(() => window.scrollTo(0, 0));
   await assertNoHorizontalOverflow(page);
 
-  // Verify 3-column layout geometry & Dark Charcoal + Gold palette (#121214 / frosted #18181b / #facc15)
+  // Verify 3-column layout geometry & Village Dusk Frosted Charcoal + Gold palette (rgba(20, 18, 22, 0.78) / #121214 / #facc15)
   const leftRail = page.locator('.wb-rail-left');
   const workspace = page.locator('.wb-workspace');
   const rightRail = page.locator('.wb-rail-right');
@@ -514,10 +612,10 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
   expect(Math.abs(leftBox!.y - workBox!.y)).toBeLessThan(24);
   expect(Math.abs(rightBox!.y - workBox!.y)).toBeLessThan(24);
 
-  const backdrop = page.getByTestId('nostalgia-backdrop');
   await expect(backdrop).toBeVisible();
   await expect(backdrop).toHaveAttribute('data-paused', 'false');
   await expect(backdrop).toHaveAttribute('data-mood', '6:15');
+  await assertImageLoaded(backdrop.locator('img.nostalgia-village-img'));
 
   const colors = await page.evaluate(() => {
     const bodyBg = getComputedStyle(document.body).backgroundColor;
@@ -541,11 +639,11 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
     };
   });
   expect(colors.bodyBg).toBe('rgb(18, 18, 20)');
-  expect(colors.railBg).toBe('rgba(24, 24, 27, 0.88)');
+  expect(colors.railBg).toBe('rgba(20, 18, 22, 0.78)');
   expect(colors.railBlur).toContain('blur(');
-  expect(colors.cardBg).toBe('rgba(24, 24, 27, 0.88)');
+  expect(colors.cardBg).toBe('rgba(20, 18, 22, 0.78)');
   expect(colors.cardBlur).toContain('blur(');
-  expect(colors.sideCardBg).toBe('rgba(24, 24, 27, 0.88)');
+  expect(colors.sideCardBg).toBe('rgba(20, 18, 22, 0.78)');
   expect(colors.sideCardBlur).toContain('blur(');
   expect(colors.bgPointerEvents).toBe('none');
   expect(colors.bgZIndex).toBe('0');
@@ -555,6 +653,7 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
   // Verify Topbar & Live Gully Pulse Strip
   await expect(page.getByTestId('topbar-brand')).toBeVisible();
   await expect(page.getByTestId('cmd-palette-trigger')).toBeVisible();
+  await expect(page.getByTestId('replay-intro-btn')).toBeVisible();
   await expect(page.getByTestId('topbar-trust-cue')).toBeVisible();
   await expect(page.getByTestId('quick-protocol')).toBeVisible();
   await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
@@ -562,13 +661,16 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
   await expect(page.locator('[data-pulse-field="minutesSaved"]')).toBeVisible();
   await expect(page.getByTestId('live-pulse-source')).toBeVisible();
 
-  // Verify Mustache-Style 1998 Hero, 3 Episodes, mood shift, dusk ambience & gang share
+  // Verify Mustache-Style 1998 Hero, illustrated artwork, 3 Episodes, mood shift, dusk ambience & gang share
   const storySection = page.getByTestId('ninety-story-section');
   await expect(storySection).toBeVisible();
   await expect(storySection).toContainText('4:30 PM: Life Before Wi-Fi');
   await expect(storySection).toContainText('GULLY PROTOCOL: 1998');
   await expect(page.getByTestId('protocol-hero')).toBeVisible();
   await expect(page.getByTestId('protocol-preview-scene')).toBeVisible();
+  await assertImageLoaded(
+    page.locator('[data-testid="protocol-preview-scene"] img.wb-hero-artwork-img'),
+  );
   await expect(page.getByTestId('play-protocol-hero-btn')).toContainText('PLAY THE 2-MIN STORY ▶');
   await expect(page.getByTestId('golden-days-quote')).toBeVisible();
   await expect(page.getByTestId('story-episodes')).toBeVisible();
@@ -601,6 +703,13 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
   await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
   await page.getByTestId('share-gang-btn').click();
   await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
+
+  // Verify all 4 street game card illustrations decoded before capturing workbench screenshots
+  for (const id of GAME_IDS) {
+    await assertImageLoaded(
+      page.getByTestId(`game-card-${id}`).locator('img.wb-card-artwork-img'),
+    );
+  }
 
   // Wait for right-rail Live Top Scores to populate before capturing Story Hero & Workbench screenshots
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
@@ -749,6 +858,7 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 90s Story Hero & 3 Epis
 
   await page.reload();
   await expect(workbench).toBeVisible();
+  await expect(storyModal).toHaveCount(0);
   await expect(page.getByTestId('mute-btn')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('nav-favorites-count')).toHaveText('2');
   await expect(page.getByTestId('nav-recent-count')).toHaveText('4');
@@ -807,6 +917,7 @@ test('Desktop (1280x800): GULLY PROTOCOL 1998 launch via Hero, Ep 2/3 Jump In, C
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   const workbench = page.getByTestId('home-workbench');
   const backdrop = page.getByTestId('nostalgia-backdrop');
@@ -957,6 +1068,7 @@ test('Desktop (1280x800): Goli first-visit flick, Rival #1 turn loop, Endless Gu
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   // Launch Goli from HomeWorkbench on first visit (!tutorialSeen)
   await expect(page.getByTestId('home-workbench')).toBeVisible();
@@ -1103,6 +1215,7 @@ test('Desktop (1280x800): Goli Daily Street Challenge fairness lock, determinist
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   const browserDateKey = await page.evaluate(() => {
     const d = new Date();
@@ -1205,6 +1318,7 @@ test('Desktop (1280x800): Seven Stones (Lagori) launch, tower shatter, restack d
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   await page.getByTestId('play-game-lagori').click();
 
@@ -1266,6 +1380,7 @@ test('Desktop (1280x800): Gilli Danda launch, flip & smash flight, HUD updates &
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   await page.getByTestId('play-game-gilli-danda').click();
 
@@ -1310,6 +1425,7 @@ test('Desktop (1280x800): Bambaram launch, whip tension launch, steer, Nail Bash
   const assertNoErrors = attachRuntimeErrorGuard(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
 
   await page.getByTestId('play-game-bambaram').click();
 
@@ -1371,7 +1487,7 @@ test('Desktop (1280x800): Bambaram launch, whip tension launch, steer, Nail Bash
   assertNoErrors();
 });
 
-test('Mobile (390x844): Story Hero & 3 Episodes, zero overflow, Gully Protocol 16:9 + touch buttons, all 4 street games exact 9:16 geometry & Home return', async ({
+test('Mobile (390x844): Opening Story Curtain zero overflow & dismiss, Village backdrop & illustrated cards, Story Hero & 3 Episodes, Gully Protocol 16:9 + touch buttons, all 4 street games exact 9:16 geometry & Home return', async ({
   page,
 }) => {
   const assertNoErrors = attachRuntimeErrorGuard(page);
@@ -1381,15 +1497,44 @@ test('Mobile (390x844): Story Hero & 3 Episodes, zero overflow, Gully Protocol 1
   const workbench = page.getByTestId('home-workbench');
   const backdrop = page.getByTestId('nostalgia-backdrop');
   await expect(workbench).toBeVisible();
-  await assertNoHorizontalOverflow(page);
 
-  // Verify Story Hero, 3 Episode cards, Live Pulse & 4 Street Game cards fit cleanly within 390px
+  // Verify Opening Story Curtain fits inside 390px with zero horizontal overflow & dismisses cleanly
+  const storyModal = page.getByTestId('opening-story-modal');
+  const storyDialog = storyModal.locator('.os-dialog');
+  await expect(storyModal).toBeVisible();
+  await expect(storyDialog).toHaveAttribute('data-beat', '1');
+  await assertNoHorizontalOverflow(page);
+  const dialogBox = await storyDialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390.5);
+  expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(844.5);
+
+  const skipBtn = page.getByTestId('intro-skip-btn');
+  await expect(skipBtn).toBeVisible();
+  const skipBox = await skipBtn.boundingBox();
+  expect(skipBox).not.toBeNull();
+  expect(skipBox!.x + skipBox!.width).toBeLessThanOrEqual(390.5);
+  await assertImageLoaded(storyModal.locator('.os-art-slide--active img.os-art-img'));
+
+  await skipBtn.click();
+  await expect(storyModal).toBeHidden();
+  expect(await readIntroStorySeen(page)).toBe(true);
+  await assertNoHorizontalOverflow(page);
+  await expect(backdrop).toHaveAttribute('data-mood', '6:15');
+
+  // Verify Village Backdrop, Story Hero artwork, 3 Episode cards, Live Pulse & 4 illustrated Street Game cards fit cleanly within 390px
+  await assertImageLoaded(backdrop.locator('img.nostalgia-village-img'));
   await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
   await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
   await expect(page.getByTestId('live-pulse-minutes-saved')).toBeVisible();
   await expect(page.getByTestId('ninety-story-section')).toBeVisible();
   await expect(page.getByTestId('protocol-hero')).toBeVisible();
   await expect(page.getByTestId('protocol-preview-scene')).toBeVisible();
+  await assertImageLoaded(
+    page.locator('[data-testid="protocol-preview-scene"] img.wb-hero-artwork-img'),
+  );
   await expect(page.getByTestId('play-protocol-hero-btn')).toBeVisible();
   await expect(page.getByTestId('story-episodes')).toBeVisible();
   for (const stage of [1, 2, 3] as const) {
@@ -1402,6 +1547,7 @@ test('Mobile (390x844): Story Hero & 3 Episodes, zero overflow, Gully Protocol 1
   for (const id of GAME_IDS) {
     const card = page.getByTestId(`game-card-${id}`);
     await expect(card).toBeVisible();
+    await assertImageLoaded(card.locator('img.wb-card-artwork-img'));
     const cardBox = await card.boundingBox();
     expect(cardBox).not.toBeNull();
     expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390.5);
@@ -1495,6 +1641,7 @@ test('Mobile (390x844): Story Hero & 3 Episodes, zero overflow, Gully Protocol 1
   await expect(page.getByTestId('hud-rpm')).toContainText('%');
   await page.getByTestId('stage-home-btn').click();
   await expect(workbench).toBeVisible();
+  await expect(page.getByTestId('nav-recent-count')).toHaveText('5');
   await assertNoHorizontalOverflow(page);
 
   assertNoErrors();
