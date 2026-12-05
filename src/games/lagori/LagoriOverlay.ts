@@ -2,6 +2,7 @@ import type { AnalyticsRingBuffer } from '../../engine/analytics';
 import { leaderboard, type LeaderboardEntry } from '../../engine/leaderboard';
 import type { IAudioEngine, IStorageService } from '../../engine/types';
 import { escapeHtml } from '../../ui/ComicDialogue';
+import { ensureTactileOverlayStyles } from '../../ui/HudOverlay';
 import { buildLagoriShareText } from './rules';
 import { TOTAL_STONES, type LagoriSnapshot } from './types';
 
@@ -50,6 +51,7 @@ export class LagoriOverlay implements ILagoriOverlay {
     this.audio = audio;
     this.storage = storage;
     this.analytics = analyticsClient;
+    ensureTactileOverlayStyles();
 
     this.hudRoot = document.createElement('div');
     this.hudRoot.className = 'goli-hud';
@@ -179,7 +181,7 @@ export class LagoriOverlay implements ILagoriOverlay {
       <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Seven Stones Run Summary">
         <div class="modal-header">
           <span class="modal-title">SEVEN STONES (LAGORI)</span>
-          <span style="font-size:10px;font-weight:900;color:var(--amber);">WAVE ${snapshot.bestWaveReached}</span>
+          <span style="font-size:10px;font-weight:900;color:#facc15;letter-spacing:0.06em;">WAVE ${snapshot.bestWaveReached}</span>
         </div>
         <div class="modal-body">
           <div class="postmatch-banner ${bannerClass}">

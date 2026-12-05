@@ -33,8 +33,11 @@ export const PROTOCOL_SCOPED_CSS = `
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  background: #18181b;
-  border-bottom: 2px solid #27272a;
+  background: rgba(20, 18, 22, 0.92);
+  border-bottom: 1.5px solid #d97706;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(250, 204, 21, 0.22);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -53,9 +56,10 @@ export const PROTOCOL_SCOPED_CSS = `
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  border-radius: 4px;
-  background: #121214;
-  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  background: rgba(20, 18, 22, 0.9);
+  border: 1.5px solid rgba(217, 119, 6, 0.52);
+  box-shadow: inset 0 1px 0 rgba(250, 204, 21, 0.14);
   color: #fafafa;
   white-space: nowrap;
 }
@@ -168,27 +172,32 @@ export const PROTOCOL_SCOPED_CSS = `
   min-width: 108px;
   min-height: 52px;
   padding: 8px 14px;
-  border-radius: 6px;
-  border: 2px solid #121214;
+  border-radius: 8px;
+  border: 1.5px solid #92400e;
   font-family: inherit;
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: transform 60ms linear, opacity 120ms ease, filter 80ms linear;
+  transition: transform 80ms ease, opacity 120ms ease, filter 100ms ease, box-shadow 80ms ease;
 }
 
 .gully-protocol-root .gp-thumb-btn--jump {
-  background: #facc15;
+  background: linear-gradient(180deg, #fde047 0%, #facc15 52%, #d97706 100%);
   color: #121214;
-  box-shadow: 0 3px 0 #854d0e;
+  box-shadow:
+    0 3px 0 #78350f,
+    inset 0 1px 0 rgba(255, 255, 255, 0.48);
 }
 
 .gully-protocol-root .gp-thumb-btn--smash {
-  background: #fb923c;
+  background: linear-gradient(180deg, #fdba74 0%, #fb923c 52%, #c2410c 100%);
   color: #121214;
-  box-shadow: 0 3px 0 #9a3412;
+  border-color: #7c2d12;
+  box-shadow:
+    0 3px 0 #7c2d12,
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
 }
 
 .gully-protocol-root.gp-layout--portrait .gp-thumb-btn {
@@ -237,14 +246,29 @@ export const PROTOCOL_SCOPED_CSS = `
   width: min(100%, 440px);
   max-height: 100%;
   overflow-y: auto;
-  background: #18181b;
+  background: linear-gradient(180deg, rgba(24, 22, 27, 0.96) 0%, rgba(20, 18, 22, 0.96) 100%);
   border: 2px solid #facc15;
-  border-radius: 8px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.78);
+  border-radius: 10px;
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.82),
+    0 0 0 1px rgba(217, 119, 6, 0.45) inset,
+    inset 0 2px 0 rgba(250, 204, 21, 0.22);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  animation: gp-card-pop 140ms cubic-bezier(0.2, 1.25, 0.4, 1);
+}
+
+@keyframes gp-card-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .gully-protocol-root .gp-card--danger {
@@ -276,9 +300,9 @@ export const PROTOCOL_SCOPED_CSS = `
   align-items: center;
   gap: 12px;
   padding: 10px;
-  background: #121214;
-  border: 1px solid #3f3f46;
-  border-radius: 6px;
+  background: rgba(16, 15, 18, 0.88);
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  border-radius: 8px;
 }
 
 .gully-protocol-root .gp-comic-copy {
@@ -302,10 +326,11 @@ export const PROTOCOL_SCOPED_CSS = `
 }
 
 .gully-protocol-root .gp-stat-cell {
-  background: #121214;
-  border: 1px solid #27272a;
-  border-radius: 5px;
+  background: rgba(16, 15, 18, 0.88);
+  border: 1.5px solid rgba(217, 119, 6, 0.42);
+  border-radius: 6px;
   padding: 7px 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .gully-protocol-root .gp-stat-label {
@@ -354,33 +379,42 @@ export const PROTOCOL_SCOPED_CSS = `
   flex: 1 1 auto;
   min-height: 40px;
   padding: 8px 12px;
-  border-radius: 5px;
-  border: 2px solid #09090b;
+  border-radius: 6px;
+  border: 1.5px solid #09090b;
   font-family: inherit;
   font-size: 12px;
   font-weight: 900;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
+  transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
 }
 
 .gully-protocol-root .gp-btn--gold {
-  background: #facc15;
+  background: linear-gradient(180deg, #fde047 0%, #facc15 52%, #d97706 100%);
   color: #121214;
-  box-shadow: 0 3px 0 #854d0e;
+  border-color: #92400e;
+  box-shadow:
+    0 3px 0 #78350f,
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .gully-protocol-root .gp-btn--orange {
-  background: #fb923c;
+  background: linear-gradient(180deg, #fdba74 0%, #fb923c 52%, #c2410c 100%);
   color: #121214;
-  box-shadow: 0 3px 0 #9a3412;
+  border-color: #7c2d12;
+  box-shadow:
+    0 3px 0 #7c2d12,
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 .gully-protocol-root .gp-btn--dark {
-  background: #27272a;
+  background: linear-gradient(180deg, #27272a 0%, #18181b 100%);
   color: #fafafa;
-  border-color: #3f3f46;
-  box-shadow: 0 3px 0 #09090b;
+  border-color: rgba(217, 119, 6, 0.55);
+  box-shadow:
+    0 3px 0 #09090b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .gully-protocol-root .gp-btn:active {

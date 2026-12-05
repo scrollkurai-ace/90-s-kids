@@ -106,28 +106,38 @@ export class GullyProtocolRenderer {
       ctx.arc(510, 88, 46, 0, Math.PI * 2);
       ctx.fill();
 
-      this.drawRooftopYagiLayer(ctx, scrollX * 0.2, '#5c241b', '#7c2d12');
-      this.drawTerracottaCompoundLayer(ctx, scrollX * 0.48);
+      this.drawVillageOduVeeduSkyline(ctx, scrollX * 0.2, '#54201a', '#7c2d12', elapsedSec, false);
+      this.drawNeemCoconutCanopy(ctx, scrollX * 0.34, '#241514', '#38522b', elapsedSec);
+      this.drawTerracottaCompoundLayer(ctx, scrollX * 0.48, elapsedSec);
       return;
     }
 
     if (stage === 2) {
       // 5:30 PM Golden Sunset Bazaar Street
       const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-      grad.addColorStop(0, '#32102c');
-      grad.addColorStop(0.4, '#88291e');
-      grad.addColorStop(0.78, '#ea580c');
+      grad.addColorStop(0, '#2a1026');
+      grad.addColorStop(0.36, '#7c241c');
+      grad.addColorStop(0.74, '#d95716');
       grad.addColorStop(1, '#facc15');
       ctx.fillStyle = grad;
       ctx.fillRect(-16, -16, GP_WIDTH + 32, GROUND_Y + 16);
 
-      // Low Sunset Disc
+      // Low Sunset Disc with warm atmospheric halo
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+      ctx.beginPath();
+      ctx.arc(465, 132, 52, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#fb923c';
       ctx.beginPath();
       ctx.arc(465, 132, 34, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(465, 132, 22, 0, Math.PI * 2);
+      ctx.fill();
 
-      this.drawRooftopYagiLayer(ctx, scrollX * 0.22, '#3b1525', '#581c2e');
+      this.drawVillageOduVeeduSkyline(ctx, scrollX * 0.22, '#341422', '#5c1f24', elapsedSec, true);
+      this.drawNeemCoconutCanopy(ctx, scrollX * 0.34, '#1b1116', '#283820', elapsedSec);
       this.drawSwayingKites(ctx, scrollX * 0.14, elapsedSec);
       this.drawChaiStallLayer(ctx, scrollX * 0.5, elapsedSec);
       return;
@@ -135,75 +145,192 @@ export class GullyProtocolRenderer {
 
     // Stage 3: 6:15 PM Deep #121214 Twilight & #facc15 Sodium Streetlamps
     const grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-    grad.addColorStop(0, '#0c0c0f');
+    grad.addColorStop(0, '#0a0a0d');
     grad.addColorStop(0.55, '#121214');
-    grad.addColorStop(1, '#221c18');
+    grad.addColorStop(0.84, '#1a1816');
+    grad.addColorStop(1, '#261f16');
     ctx.fillStyle = grad;
     ctx.fillRect(-16, -16, GP_WIDTH + 32, GROUND_Y + 16);
 
     // Crisp pixel stars + evening fireflies
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 26; i++) {
       const sx = ((i * 89 + 37 - scrollX * 0.04) % GP_WIDTH + GP_WIDTH) % GP_WIDTH;
-      const sy = 20 + ((i * 47) % 118);
+      const sy = 18 + ((i * 47) % 120);
       const blink = Math.sin(elapsedSec * 2.8 + i) > 0.2 ? 0.85 : 0.35;
       ctx.fillStyle = `rgba(250, 204, 21, ${blink})`;
       ctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
     }
 
-    this.drawRooftopYagiLayer(ctx, scrollX * 0.22, '#18181b', '#232329');
+    this.drawVillageOduVeeduSkyline(ctx, scrollX * 0.22, '#16161a', '#242228', elapsedSec, true);
+    this.drawNeemCoconutCanopy(ctx, scrollX * 0.34, '#0f1210', '#162018', elapsedSec);
     this.drawSodiumStreetlamps(ctx, scrollX * 0.72, elapsedSec);
   }
 
-  private drawRooftopYagiLayer(
+  private drawVillageOduVeeduSkyline(
     ctx: CanvasRenderingContext2D,
     offset: number,
-    buildingColor: string,
-    antennaColor: string,
+    wallColor: string,
+    roofShadowColor: string,
+    elapsedSec: number,
+    litEvening: boolean,
   ): void {
     const tileW = 320;
     const startIdx = Math.floor(offset / tileW) - 1;
-    const heights = [96, 132, 86, 118];
+    const heights = [74, 96, 68, 88];
 
     for (let tile = startIdx; tile < startIdx + 4; tile++) {
       const baseX = Math.round(tile * tileW - offset);
       for (let b = 0; b < 4; b++) {
         const bx = baseX + b * 80;
         const bh = heights[(b + Math.abs(tile)) % heights.length];
-        const by = GROUND_Y - bh - 46;
-        ctx.fillStyle = buildingColor;
-        ctx.fillRect(bx, by, 76, bh + 46);
+        const by = GROUND_Y - bh - 44;
 
-        // Rooftop water tank
-        if (b % 2 === 0) {
-          ctx.fillStyle = antennaColor;
-          ctx.fillRect(bx + 10, by - 14, 16, 14);
-          ctx.fillRect(bx + 8, by - 16, 20, 3);
+        // House plaster wall
+        ctx.fillStyle = wallColor;
+        ctx.fillRect(bx, by, 76, bh + 44);
+
+        // Traditional sloped terracotta *odu veedu* Mangalore tiled roof
+        ctx.fillStyle = roofShadowColor;
+        ctx.beginPath();
+        ctx.moveTo(bx - 6, by + 2);
+        ctx.lineTo(bx + 38, by - 26);
+        ctx.lineTo(bx + 82, by + 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm terracotta sunlit roof tiles & ridge cap
+        ctx.fillStyle = litEvening ? '#59251c' : '#9c3f26';
+        ctx.beginPath();
+        ctx.moveTo(bx - 2, by + 2);
+        ctx.lineTo(bx + 38, by - 22);
+        ctx.lineTo(bx + 76, by + 2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = litEvening ? '#8c4427' : '#d97706';
+        ctx.fillRect(bx + 26, by - 26, 24, 3);
+        // Subtle tiled roof eaves
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(bx - 4, by + 1, 84, 3);
+
+        // Wooden veranda posts + glowing tungsten bulb cone
+        ctx.fillStyle = '#2b1a14';
+        ctx.fillRect(bx + 6, by + 24, 64, 28);
+        ctx.fillStyle = '#4a2c1d';
+        ctx.fillRect(bx + 8, by + 24, 4, 28);
+        ctx.fillRect(bx + 36, by + 24, 4, 28);
+        ctx.fillRect(bx + 64, by + 24, 4, 28);
+        ctx.fillRect(bx + 6, by + 38, 64, 3);
+
+        const bulbAlpha = litEvening
+          ? 0.28 + 0.08 * Math.sin(elapsedSec * 4 + b + tile)
+          : 0.14;
+        ctx.fillStyle = `rgba(250, 204, 21, ${bulbAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(bx + 38, by + 26);
+        ctx.lineTo(bx + 18, by + 56);
+        ctx.lineTo(bx + 58, by + 56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(bx + 37, by + 25, 3, 4);
+
+        // Rooftop Yagi TV antenna on select houses
+        if (b % 2 === 1) {
+          const ax = bx + 54;
+          ctx.fillStyle = '#27272a';
+          ctx.fillRect(ax, by - 42, 2, 24);
+          ctx.fillRect(ax - 8, by - 39, 18, 2);
+          ctx.fillRect(ax - 5, by - 33, 12, 2);
         }
-
-        // Yagi TV Antenna
-        const ax = bx + 52;
-        ctx.fillStyle = antennaColor;
-        ctx.fillRect(ax, by - 26, 2, 26);
-        ctx.fillRect(ax - 9, by - 23, 20, 2);
-        ctx.fillRect(ax - 6, by - 17, 14, 2);
-        ctx.fillRect(ax - 4, by - 11, 10, 2);
       }
+    }
+  }
+
+  private drawNeemCoconutCanopy(
+    ctx: CanvasRenderingContext2D,
+    offset: number,
+    trunkColor: string,
+    foliageColor: string,
+    elapsedSec: number,
+  ): void {
+    const span = 260;
+    const startIdx = Math.floor(offset / span) - 1;
+    for (let i = startIdx; i < startIdx + 4; i++) {
+      const cx = Math.round(i * span + 44 - offset);
+      const sway = Math.round(Math.sin(elapsedSec * 1.2 + i) * 3);
+
+      // Curved coconut palm silhouette
+      ctx.strokeStyle = trunkColor;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(cx, GROUND_Y);
+      ctx.quadraticCurveTo(cx + 10, GROUND_Y - 110, cx + 22 + sway, GROUND_Y - 196);
+      ctx.stroke();
+
+      const crownX = cx + 22 + sway;
+      const crownY = GROUND_Y - 196;
+      ctx.fillStyle = foliageColor;
+      for (const ang of [-2.6, -2.0, -1.2, -0.4, 0.3]) {
+        const fx = crownX + Math.cos(ang) * 32;
+        const fy = crownY + Math.sin(ang) * 20;
+        ctx.beginPath();
+        ctx.moveTo(crownX, crownY);
+        ctx.quadraticCurveTo(
+          (crownX + fx) * 0.5,
+          crownY - 10,
+          fx,
+          fy + 8,
+        );
+        ctx.lineTo(crownX + 2, crownY + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Broad neem tree canopy silhouette further along tile
+      const nx = cx + 148;
+      ctx.fillStyle = trunkColor;
+      ctx.fillRect(nx - 5, GROUND_Y - 108, 10, 108);
+      ctx.fillStyle = foliageColor;
+      ctx.beginPath();
+      ctx.ellipse(nx + sway * 0.5, GROUND_Y - 122, 42, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(nx - 24 + sway * 0.5, GROUND_Y - 110, 26, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
   private drawTerracottaCompoundLayer(
     ctx: CanvasRenderingContext2D,
     offset: number,
+    elapsedSec: number,
   ): void {
     const segW = 240;
     const startIdx = Math.floor(offset / segW) - 1;
     for (let s = startIdx; s < startIdx + 5; s++) {
       const wx = Math.round(s * segW - offset);
-      // Compound wall
+      // Compound wall + sloped clay tile coping
       ctx.fillStyle = '#8b3722';
       ctx.fillRect(wx, GROUND_Y - 58, segW - 6, 58);
       ctx.fillStyle = '#b44c2e';
-      ctx.fillRect(wx, GROUND_Y - 62, segW - 6, 6);
+      ctx.fillRect(wx, GROUND_Y - 64, segW - 6, 8);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(wx, GROUND_Y - 64, segW - 6, 2);
+
+      // Veranda lantern post on alternating pillars
+      if (Math.abs(s) % 2 === 1) {
+        const px = wx + 12;
+        ctx.fillStyle = '#3f2219';
+        ctx.fillRect(px, GROUND_Y - 88, 6, 30);
+        const g = 0.25 + 0.1 * Math.sin(elapsedSec * 5 + s);
+        ctx.fillStyle = `rgba(250, 204, 21, ${g.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px + 3, GROUND_Y - 88, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(px + 1, GROUND_Y - 90, 4, 4);
+      }
 
       // Brick texture lines
       ctx.fillStyle = '#6f2918';
@@ -325,21 +452,34 @@ export class GullyProtocolRenderer {
       ctx.fillRect(lx, GROUND_Y - 178, 26, 4);
       ctx.fillRect(lx + 18, GROUND_Y - 174, 14, 6);
 
-      // Warm sodium glow halo & light cone onto asphalt
+      // Warm sodium glow halo & multi-layered light cone onto asphalt
       const pulse = 0.92 + 0.08 * Math.sin(elapsedSec * 4 + i);
-      ctx.fillStyle = `rgba(250, 204, 21, ${0.14 * pulse})`;
+      ctx.fillStyle = `rgba(250, 204, 21, ${(0.08 * pulse).toFixed(3)})`;
       ctx.beginPath();
       ctx.moveTo(lx + 24, GROUND_Y - 168);
-      ctx.lineTo(lx - 42, GROUND_Y);
-      ctx.lineTo(lx + 86, GROUND_Y);
+      ctx.lineTo(lx - 58, GROUND_Y + 6);
+      ctx.lineTo(lx + 102, GROUND_Y + 6);
       ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(250, 204, 21, ${(0.14 * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(lx + 24, GROUND_Y - 168);
+      ctx.lineTo(lx - 32, GROUND_Y);
+      ctx.lineTo(lx + 76, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(250, 204, 21, ${(0.12 * pulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(lx + 24, GROUND_Y + 4, 48, 8, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#facc15';
       ctx.fillRect(lx + 20, GROUND_Y - 168, 10, 4);
-      ctx.fillStyle = `rgba(250, 204, 21, ${0.32 * pulse})`;
+      ctx.fillStyle = `rgba(250, 204, 21, ${(0.34 * pulse).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(lx + 25, GROUND_Y - 166, 18, 0, Math.PI * 2);
+      ctx.arc(lx + 25, GROUND_Y - 166, 20, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -512,24 +652,37 @@ export class GullyProtocolRenderer {
       const my = Math.round(marble.y + Math.sin(elapsedSec * 5 + i) * 2);
       const pal = MARBLE_PALETTE[marble.colorIndex % MARBLE_PALETTE.length];
 
+      // Translucent multi-layered Glass Marble
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(mx + 1, GROUND_Y + 2, 5, 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = '#121214';
       ctx.beginPath();
-      ctx.arc(mx, my, 7, 0, Math.PI * 2);
+      ctx.arc(mx, my, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = pal.swirl;
+      ctx.beginPath();
+      ctx.arc(mx, my, 6, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = pal.base;
       ctx.beginPath();
-      ctx.arc(mx, my, 5.5, 0, Math.PI * 2);
+      ctx.arc(mx - 0.8, my - 0.8, 5, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = pal.swirl;
-      ctx.fillRect(mx - 2, my - 1, 5, 2);
-
+      // Internal cat's-eye ribbon & caustic crescent
       ctx.fillStyle = pal.highlight;
+      ctx.fillRect(mx - 2, my - 1, 5, 2);
+      ctx.fillStyle = '#ffffff';
       ctx.fillRect(mx - 3, my - 3, 2, 2);
+      ctx.fillStyle = 'rgba(255, 249, 195, 0.72)';
+      ctx.fillRect(mx + 2, my + 2, 2, 2);
     }
 
-    // ₹1 Orange Ice-Sticks ("Sugar Rush")
+    // ₹1 Orange Ice-Sticks ("Sugar Rush") with glowing translucent aura
     for (let i = 0; i < state.iceSticks.length; i++) {
       const ice = state.iceSticks[i];
       if (ice.collected) continue;
@@ -537,26 +690,42 @@ export class GullyProtocolRenderer {
       if (ix < -30 || ix > GP_WIDTH + 30) continue;
 
       const iy = Math.round(ice.y + Math.sin(elapsedSec * 4.5 + i) * 4);
-      const glow = 0.25 + 0.15 * Math.sin(elapsedSec * 8);
+      const glow = 0.24 + 0.14 * Math.sin(elapsedSec * 8);
 
-      ctx.fillStyle = `rgba(251, 146, 60, ${glow})`;
+      // Outer luminous translucent halo + pulsing inner aura ring
+      ctx.fillStyle = `rgba(251, 146, 60, ${(glow * 0.65).toFixed(2)})`;
       ctx.beginPath();
-      ctx.arc(ix, iy, 19, 0, Math.PI * 2);
+      ctx.arc(ix, iy, 25, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = `rgba(250, 204, 21, ${(glow * 0.85).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 15 + Math.sin(elapsedSec * 7 + i) * 2, 0, Math.PI * 2);
+      ctx.stroke();
 
       // Wooden popsicle stick
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(ix - 2, iy + 8, 5, 11);
       ctx.fillStyle = '#fef3c7';
-      ctx.fillRect(ix - 2, iy + 8, 4, 11);
+      ctx.fillRect(ix - 2, iy + 8, 3, 10);
 
-      // Orange ice body
+      // Translucent orange ice bar with frozen highlight & bevel
       ctx.fillStyle = '#121214';
       ctx.fillRect(ix - 8, iy - 13, 16, 23);
-      ctx.fillStyle = '#fb923c';
+      ctx.fillStyle = '#ea580c';
       ctx.fillRect(ix - 6, iy - 11, 12, 19);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(ix - 6, iy - 11, 9, 17);
       ctx.fillStyle = '#facc15';
       ctx.fillRect(ix - 4, iy - 9, 4, 14);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(ix - 5, iy - 10, 2, 5);
+      // Frosty translucent sheen
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.fillRect(ix - 5, iy - 10, 2, 6);
+      ctx.fillRect(ix - 5, iy - 2, 2, 2);
     }
   }
 
@@ -583,41 +752,74 @@ export class GullyProtocolRenderer {
     bot: ScrollBot,
     elapsedSec: number,
   ): void {
-    // Antenna & flicker ping spark
+    // Ground shadow beneath hovering bot
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(bx, GROUND_Y + 2, 12, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Signal antenna & pulsing ping wave ring
+    const pingPulse = (elapsedSec * 2.5 + bot.bobPhase) % 1;
+    ctx.strokeStyle =
+      bot.variant === 'ping'
+        ? `rgba(250, 204, 21, ${(1 - pingPulse) * 0.65})`
+        : `rgba(248, 113, 113, ${(1 - pingPulse) * 0.6})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(bx, by - 24, 3 + pingPulse * 10, 0, Math.PI * 2);
+    ctx.stroke();
+
     ctx.fillStyle = '#a1a1aa';
-    ctx.fillRect(bx - 1, by - 22, 2, 8);
+    ctx.fillRect(bx - 1, by - 23, 2, 9);
     ctx.fillStyle =
       Math.sin(elapsedSec * 12 + bot.bobPhase) > 0 ? '#f87171' : '#facc15';
-    ctx.fillRect(bx - 3, by - 25, 6, 4);
+    ctx.fillRect(bx - 3, by - 26, 6, 4);
 
-    // Bot CRT / scroll chassis
+    // Beveled Bot CRT / Doom-scroll phone chassis
     ctx.fillStyle = '#121214';
-    ctx.fillRect(bx - 13, by - 14, 26, 24);
+    ctx.fillRect(bx - 14, by - 14, 28, 25);
     ctx.fillStyle =
       bot.variant === 'spam'
         ? '#7f1d1d'
         : bot.variant === 'ping'
           ? '#312e81'
           : '#27272a';
-    ctx.fillRect(bx - 11, by - 12, 22, 20);
+    ctx.fillRect(bx - 12, by - 12, 24, 21);
+    // Sunlit top bevel edge
+    ctx.fillStyle =
+      bot.variant === 'spam'
+        ? '#ef4444'
+        : bot.variant === 'ping'
+          ? '#6366f1'
+          : '#52525b';
+    ctx.fillRect(bx - 12, by - 12, 24, 2);
 
-    // Screen face
+    // Screen face + animated feed scanline
     ctx.fillStyle = '#09090b';
-    ctx.fillRect(bx - 8, by - 9, 16, 12);
+    ctx.fillRect(bx - 9, by - 9, 18, 13);
+    const scanY = by - 8 + (Math.floor(elapsedSec * 16 + bot.bobPhase * 3) % 10);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(bx - 8, scanY, 16, 2);
 
-    // Angry glowing eyes
+    // Angry glowing eyes & visor glare
     ctx.fillStyle = bot.variant === 'ping' ? '#facc15' : '#f87171';
     ctx.fillRect(bx - 6, by - 5, 4, 4);
     ctx.fillRect(bx + 2, by - 5, 4, 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bx - 5, by - 5, 1, 1);
+    ctx.fillRect(bx + 3, by - 5, 1, 1);
 
     // Grumpy eyebrows
     ctx.fillStyle = '#fafafa';
     ctx.fillRect(bx - 6, by - 7, 4, 1);
     ctx.fillRect(bx + 2, by - 7, 4, 1);
 
-    // Hover thruster glow
+    // Hover thruster flare + ember core
+    const flicker = Math.sin(elapsedSec * 28 + bot.bobPhase) > 0 ? 4 : 2;
     ctx.fillStyle = '#fb923c';
-    ctx.fillRect(bx - 6, by + 10, 12, 3);
+    ctx.fillRect(bx - 7, by + 11, 14, 3);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(bx - 4, by + 12, 8, flicker);
   }
 
   private drawBossAndProjectiles(
@@ -636,7 +838,7 @@ export class GullyProtocolRenderer {
     );
     const sway = boss.ringBellTimer > 0 ? Math.sin(elapsedSec * 34) * 5 : 0;
 
-    // Power cord connecting Boss to curfew streetlamp pole
+    // Power cord connecting Boss to curfew streetlamp pole + electric sparks
     ctx.strokeStyle = boss.defeated ? '#ef4444' : '#3f3f46';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -648,17 +850,34 @@ export class GullyProtocolRenderer {
     }
     ctx.stroke();
 
+    if (!boss.defeated && Math.sin(elapsedSec * 22) > 0.35) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(bx + 36, by + 24, 3, 3);
+      ctx.fillRect(bx + 44, by + 30, 2, 2);
+    }
+
+    // Pulsing sonic alarm aura around active Giant Notification Bell Boss
+    if (boss.active && !boss.defeated) {
+      const alarmRing = (elapsedSec * 1.8) % 1;
+      ctx.strokeStyle = `rgba(239, 68, 68, ${((1 - alarmRing) * 0.45).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bx, by, 38 + alarmRing * 28, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // Boss Hit Flash aura
     if (boss.hitFlashTimer > 0) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
       ctx.beginPath();
-      ctx.arc(bx, by, 48, 0, Math.PI * 2);
+      ctx.arc(bx, by, 50, 0, Math.PI * 2);
       ctx.fill();
     }
 
     // Giant Notification Bell body
     const bellColor = boss.hitFlashTimer > 0 ? '#ffffff' : boss.defeated ? '#52525b' : '#facc15';
     const bellTrim = boss.hitFlashTimer > 0 ? '#fef08a' : boss.defeated ? '#3f3f46' : '#ca8a04';
+    const bellHighlight = boss.hitFlashTimer > 0 ? '#ffffff' : boss.defeated ? '#71717a' : '#fef08a';
 
     ctx.save();
     ctx.translate(bx, by);
@@ -667,17 +886,39 @@ export class GullyProtocolRenderer {
     // Crown loop
     ctx.fillStyle = bellTrim;
     ctx.fillRect(-10, -44, 20, 10);
-    // Dome
+    ctx.fillStyle = '#121214';
+    ctx.fillRect(-5, -41, 10, 4);
+    // Dome with 2.5D curved shoulder bevel
     ctx.fillStyle = '#121214';
     ctx.fillRect(-30, -34, 60, 56);
     ctx.fillStyle = bellColor;
     ctx.fillRect(-26, -30, 52, 48);
+    // Curved metallic specular strip on left dome
+    ctx.fillStyle = bellHighlight;
+    ctx.fillRect(-22, -26, 7, 36);
+    ctx.fillStyle = bellTrim;
+    ctx.fillRect(14, -28, 12, 44);
+    // Battle-damage cracks as hits accumulate
+    if (boss.hits >= 1) {
+      ctx.fillStyle = '#121214';
+      ctx.fillRect(-22, -20, 8, 2);
+      ctx.fillRect(-15, -18, 2, 6);
+    }
+    if (boss.hits >= 3) {
+      ctx.fillStyle = '#121214';
+      ctx.fillRect(12, -22, 9, 2);
+      ctx.fillRect(16, -20, 2, 8);
+    }
     // Flared rim
     ctx.fillStyle = bellTrim;
     ctx.fillRect(-34, 14, 68, 12);
+    ctx.fillStyle = bellHighlight;
+    ctx.fillRect(-30, 15, 42, 3);
     // Clapper ball
     ctx.fillStyle = boss.defeated ? '#3f3f46' : '#ef4444';
     ctx.fillRect(-8, 26, 16, 12);
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(-5, 28, 4, 4);
 
     // Angry face
     ctx.fillStyle = '#121214';
@@ -813,18 +1054,30 @@ export class GullyProtocolRenderer {
     const px = Math.round(p.x);
     const py = Math.round(p.y);
 
-    // Sugar Rush Golden-Orange Aura
+    // Sugar Rush Golden-Orange Translucent Ice-Stick Aura + Orbiting Sparkles
     if (p.sugarRushTimer > 0) {
       const auraR = 26 + Math.sin(elapsedSec * 16) * 4;
-      ctx.fillStyle = 'rgba(251, 146, 60, 0.34)';
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.24)';
+      ctx.beginPath();
+      ctx.arc(px, py - 18, auraR + 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.26)';
       ctx.beginPath();
       ctx.arc(px, py - 18, auraR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#facc15';
+      ctx.strokeStyle = '#fef08a';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(px, py - 18, auraR - 4, 0, Math.PI * 2);
       ctx.stroke();
+
+      for (let sp = 0; sp < 4; sp++) {
+        const ang = elapsedSec * 9 + (Math.PI * 0.5 * sp);
+        const sx = Math.round(px + Math.cos(ang) * (auraR - 1));
+        const sy = Math.round(py - 18 + Math.sin(ang) * (auraR - 1));
+        ctx.fillStyle = sp % 2 === 0 ? '#ffffff' : '#facc15';
+        ctx.fillRect(sx - 1, sy - 1, 3, 3);
+      }
     }
 
     // Ground shadow
@@ -832,7 +1085,7 @@ export class GullyProtocolRenderer {
     const shadowScale = Math.max(0.35, 1 - distFromGround / 160);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
     ctx.beginPath();
-    ctx.ellipse(px, GROUND_Y + 2, 12 * shadowScale, 4 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, GROUND_Y + 2, 13 * shadowScale, 4.2 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const stepFrame = Math.floor(p.runCycle) % 4;
@@ -840,46 +1093,74 @@ export class GullyProtocolRenderer {
     const legBOffset = p.onGround ? (stepFrame === 0 ? 4 : stepFrame === 2 ? -4 : 0) : 3;
     const squashY = p.squashTimer > 0 ? 2 : 0;
 
-    // Legs & white PT shoes
+    // Back arm (pumping counter to stride)
+    const armSwing = p.onGround ? (stepFrame === 0 ? 3 : stepFrame === 2 ? -3 : 0) : -2;
     ctx.fillStyle = '#92400e';
-    ctx.fillRect(px - 6 + legAOffset, py - 10, 4, 7);
-    ctx.fillRect(px + 2 + legBOffset, py - 10, 4, 7);
-    ctx.fillStyle = '#fafafa';
-    ctx.fillRect(px - 6 + legAOffset, py - 4, 6, 4);
-    ctx.fillRect(px + 2 + legBOffset, py - 4, 6, 4);
+    ctx.fillRect(px - 10 + armSwing, py - 24 + squashY, 4, 8);
 
-    // Shorts
+    // Legs, white socks & canvas PT shoes with soles
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(px - 6 + legAOffset, py - 11, 4, 7);
+    ctx.fillRect(px + 2 + legBOffset, py - 11, 4, 7);
+    ctx.fillStyle = '#e4e4e7';
+    ctx.fillRect(px - 6 + legAOffset, py - 6, 4, 3);
+    ctx.fillRect(px + 2 + legBOffset, py - 6, 4, 3);
+    ctx.fillStyle = '#fafafa';
+    ctx.fillRect(px - 6 + legAOffset, py - 4, 7, 3);
+    ctx.fillRect(px + 2 + legBOffset, py - 4, 7, 3);
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(px - 6 + legAOffset, py - 1, 7, 1);
+    ctx.fillRect(px + 2 + legBOffset, py - 1, 7, 1);
+
+    // Shorts with crisp seam
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(px - 7, py - 16 + squashY, 14, 7);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(px - 6, py - 16 + squashY, 12, 2);
 
-    // Striped 90s T-shirt
+    // Striped 90s T-shirt with collar & sunlit shoulder
+    ctx.fillStyle = '#121214';
+    ctx.fillRect(px - 9, py - 28 + squashY, 18, 13);
     ctx.fillStyle = p.sugarRushTimer > 0 ? '#fb923c' : '#facc15';
-    ctx.fillRect(px - 8, py - 27 + squashY, 16, 12);
+    ctx.fillRect(px - 8, py - 27 + squashY, 16, 11);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(px - 8, py - 27 + squashY, 14, 2);
     ctx.fillStyle = '#ea580c';
     ctx.fillRect(px - 8, py - 23 + squashY, 16, 3);
 
-    // Head
+    // Head with outline & cheek tone
+    ctx.fillStyle = '#121214';
+    ctx.fillRect(px - 7, py - 39 + squashY, 15, 12);
     ctx.fillStyle = '#b45309';
-    ctx.fillRect(px - 6, py - 38 + squashY, 13, 11);
+    ctx.fillRect(px - 6, py - 38 + squashY, 13, 10);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(px - 4, py - 36 + squashY, 6, 4);
     // Hair
     ctx.fillStyle = '#121214';
-    ctx.fillRect(px - 7, py - 41 + squashY, 14, 5);
-    ctx.fillRect(px + 3, py - 43 + squashY, 4, 3);
+    ctx.fillRect(px - 7, py - 41 + squashY, 15, 5);
+    ctx.fillRect(px + 3, py - 43 + squashY, 5, 3);
 
     // Handkerchief Headband + fluttering tails
     ctx.fillStyle = '#ef4444';
-    ctx.fillRect(px - 7, py - 37 + squashY, 14, 3);
+    ctx.fillRect(px - 7, py - 37 + squashY, 15, 3);
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(px - 5, py - 37 + squashY, 6, 1);
     const tailWag = Math.round(Math.sin(elapsedSec * 14) * 2);
-    ctx.fillRect(px - 13, py - 37 + squashY + tailWag, 6, 2);
-    ctx.fillRect(px - 12, py - 34 + squashY - tailWag, 5, 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(px - 14, py - 37 + squashY + tailWag, 7, 2);
+    ctx.fillRect(px - 13, py - 34 + squashY - tailWag, 6, 2);
 
-    // Eye
+    // Eye + determined brow
     ctx.fillStyle = '#121214';
     ctx.fillRect(px + 3, py - 33 + squashY, 2, 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px + 3, py - 33 + squashY, 1, 1);
 
-    // Wooden Danda Stick & Smash Arc Smear
+    // Front hand + Turned Wooden Danda Stick & Smash Arc Smear
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(px + 3, py - 25 + squashY, 5, 4);
     if (p.smashTimer > 0) {
-      // Bold 16-bit Danda swing smear
+      // Bold 16-bit Danda swing smear + spark glint
       ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 6;
       ctx.beginPath();
@@ -892,17 +1173,29 @@ export class GullyProtocolRenderer {
       ctx.arc(px + 10, py - 22, 42, -Math.PI * 0.38, Math.PI * 0.24);
       ctx.stroke();
 
-      // Extended wooden Danda bat
-      ctx.fillStyle = '#f59e0b';
+      // Extended wooden Danda bat with grip wrap & ferrule band
+      ctx.fillStyle = '#121214';
+      ctx.fillRect(px + 5, py - 25, 40, 7);
+      ctx.fillStyle = '#d97706';
       ctx.fillRect(px + 6, py - 24, 38, 5);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(px + 6, py - 24, 36, 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(px + 32, py - 24, 4, 5);
       ctx.fillStyle = '#fef3c7';
-      ctx.fillRect(px + 34, py - 25, 10, 7);
+      ctx.fillRect(px + 6, py - 24, 7, 5);
     } else {
       // Danda held ready across shoulder/hand
+      ctx.fillStyle = '#121214';
+      ctx.fillRect(px + 3, py - 25 + squashY, 20, 6);
       ctx.fillStyle = '#d97706';
       ctx.fillRect(px + 4, py - 24 + squashY, 18, 4);
       ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(px + 18, py - 25 + squashY, 5, 6);
+      ctx.fillRect(px + 4, py - 24 + squashY, 18, 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(px + 17, py - 24 + squashY, 3, 4);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(px + 4, py - 24 + squashY, 4, 4);
     }
   }
 

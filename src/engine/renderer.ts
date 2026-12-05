@@ -431,53 +431,129 @@ export class GameRenderer {
       }
     }
 
-    // Dappled warm street patches
-    for (let i = 0; i < 42; i++) {
-      const px = 14 + Math.floor(rng() * 324);
+    // Dappled multi-tone packed earth & weathered stone patches
+    for (let i = 0; i < 56; i++) {
+      const px = 14 + Math.floor(rng() * 320);
       const py = 54 + Math.floor(rng() * 526);
-      const pw = 8 + Math.floor(rng() * 24);
-      const ph = 5 + Math.floor(rng() * 14);
-      ctx.fillStyle = i % 2 === 0 ? palette.groundMid : palette.groundDark;
-      ctx.globalAlpha = 0.25;
+      const pw = 10 + Math.floor(rng() * 28);
+      const ph = 6 + Math.floor(rng() * 16);
+      ctx.fillStyle =
+        i % 3 === 0 ? palette.groundMid : i % 3 === 1 ? palette.groundDark : palette.groundLight;
+      ctx.globalAlpha = i % 3 === 2 ? 0.14 : 0.24;
       ctx.fillRect(px, py, pw, ph);
     }
     ctx.globalAlpha = 1;
 
-    // Fine aggregate speckles & worn street texture
-    for (let i = 0; i < 680; i++) {
+    // Fine aggregate speckles & worn village grit
+    for (let i = 0; i < 760; i++) {
       const px = 12 + Math.floor(rng() * 336);
       const py = 50 + Math.floor(rng() * 538);
-      const w = rng() > 0.85 ? 2 : 1;
+      const w = rng() > 0.82 ? 2 : 1;
       ctx.fillStyle =
         rng() > 0.52 ? palette.speckleA : rng() > 0.45 ? palette.speckleB : palette.groundLight;
-      ctx.globalAlpha = 0.24 + rng() * 0.34;
+      ctx.globalAlpha = 0.22 + rng() * 0.34;
       ctx.fillRect(px, py, w, 1);
     }
 
-    // Subtle broom sweep arcs or asphalt cracks
-    ctx.globalAlpha = 0.22;
+    // Tiny micro-pebbles (with 1px SE micro-shadow + sunlit top pixel) mostly along edges & corners
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 42; i++) {
+      const edgeBias = rng() < 0.65;
+      const px = edgeBias
+        ? rng() < 0.5
+          ? 14 + Math.floor(rng() * 44)
+          : 302 + Math.floor(rng() * 42)
+        : 22 + Math.floor(rng() * 316);
+      const py = 56 + Math.floor(rng() * 526);
+      const pw = 2 + Math.floor(rng() * 2);
+      const ph = 2;
+      ctx.fillStyle = 'rgba(29, 17, 34, 0.32)';
+      ctx.fillRect(px + 1, py + 1, pw, ph);
+      ctx.fillStyle = i % 2 === 0 ? palette.speckleA : palette.groundLight;
+      ctx.fillRect(px, py, pw, ph);
+    }
+
+    // Branching hairline earth cracks & weathered stone fissures
     ctx.strokeStyle = palette.groundDark;
     ctx.lineWidth = 1;
-    for (let i = 0; i < 9; i++) {
-      const cx = 36 + Math.floor(rng() * 288);
-      const cy = 80 + Math.floor(rng() * 470);
+    for (let i = 0; i < 12; i++) {
+      const cx = 28 + Math.floor(rng() * 304);
+      const cy = 66 + Math.floor(rng() * 500);
+      ctx.globalAlpha = 0.24 + rng() * 0.12;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       let x = cx;
       let y = cy;
-      for (let s = 0; s < 5; s++) {
-        x += Math.round((rng() - 0.35) * 14);
-        y += Math.round((rng() - 0.5) * 9);
+      let branchX = cx;
+      let branchY = cy;
+      for (let s = 0; s < 6; s++) {
+        x += Math.round((rng() - 0.38) * 14);
+        y += Math.round((rng() - 0.48) * 11);
         ctx.lineTo(x, y);
+        if (s === 2) {
+          branchX = x;
+          branchY = y;
+        }
       }
       ctx.stroke();
+
+      if (rng() > 0.35) {
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        ctx.moveTo(branchX, branchY);
+        ctx.lineTo(branchX + Math.round((rng() - 0.5) * 14), branchY + Math.round((rng() - 0.4) * 12));
+        ctx.stroke();
+      }
     }
+
+    // Scattered fallen neem leaves along edges and courtyard shade
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 24; i++) {
+      const alongSide = rng() < 0.72;
+      const lx = alongSide
+        ? rng() < 0.5
+          ? 16 + Math.floor(rng() * 58)
+          : 286 + Math.floor(rng() * 58)
+        : 40 + Math.floor(rng() * 280);
+      const ly = 60 + Math.floor(rng() * 516);
+      const ang = rng() * Math.PI * 2;
+      const dry = rng() > 0.55;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.fillStyle = 'rgba(29, 17, 34, 0.24)';
+      ctx.fillRect(-3, 0, 7, 2);
+      ctx.fillStyle = dry ? '#b88b4a' : '#587842';
+      ctx.fillRect(-3, -1, 6, 2);
+      ctx.fillStyle = dry ? '#d6aa63' : '#739854';
+      ctx.fillRect(-2, -1, 3, 1);
+      ctx.restore();
+    }
+
+    // Warm diagonal golden-hour sunlight shafts from top-left across courtyard
+    ctx.save();
+    for (let s = 0; s < 3; s++) {
+      const sx = 18 + s * 112;
+      const shaftGrad = ctx.createLinearGradient(sx, 48, sx + 140, 480);
+      shaftGrad.addColorStop(0, 'rgba(255, 226, 166, 0.11)');
+      shaftGrad.addColorStop(0.55, 'rgba(245, 185, 113, 0.04)');
+      shaftGrad.addColorStop(1, 'rgba(245, 185, 113, 0)');
+      ctx.fillStyle = shaftGrad;
+      ctx.beginPath();
+      ctx.moveTo(sx, 48);
+      ctx.lineTo(sx + 56, 48);
+      ctx.lineTo(sx + 210, 592);
+      ctx.lineTo(sx + 132, 592);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
 
     // Golden-hour late-afternoon sunlight gradient from top-left toward SE twilight
     const sunGrad = ctx.createLinearGradient(10, 48, 350, 592);
-    sunGrad.addColorStop(0, 'rgba(245, 185, 113, 0.16)');
+    sunGrad.addColorStop(0, 'rgba(245, 185, 113, 0.18)');
     sunGrad.addColorStop(0.45, 'rgba(245, 185, 113, 0.03)');
-    sunGrad.addColorStop(1, 'rgba(42, 27, 46, 0.20)');
+    sunGrad.addColorStop(1, 'rgba(32, 20, 38, 0.24)');
     ctx.globalAlpha = 1;
     ctx.fillStyle = sunGrad;
     ctx.fillRect(10, 48, 340, 544);
@@ -651,46 +727,68 @@ export class GameRenderer {
   ): void {
     const { center, radius } = ring;
 
-    // Soft dusty chalk under-smudge
+    // Multi-layered powdery chalk under-smudge halo
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 243, 214, 0.14)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.12)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.18)';
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
     ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // Hand-stippled pixel lime-chalk perimeter
+    // Organic jittered hand-drawn chalk strokes (overlapping chalk passes)
+    const strokeCount = 34;
+    ctx.save();
+    for (let s = 0; s < strokeCount; s++) {
+      const a0 = (Math.PI * 2 * s) / strokeCount + (rng() - 0.5) * 0.06;
+      const a1 = a0 + ((Math.PI * 2) / strokeCount) * (0.68 + rng() * 0.35);
+      const rOff = (rng() - 0.5) * 2.2;
+      ctx.strokeStyle = rng() > 0.3 ? 'rgba(255, 243, 214, 0.65)' : 'rgba(229, 212, 176, 0.52)';
+      ctx.lineWidth = 1.4 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radius + rOff, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Powdery lime-chalk stipple & scatter grains around circumference
     const circumference = Math.PI * 2 * radius;
-    const steps = Math.max(96, Math.round(circumference / 1.4));
+    const steps = Math.max(120, Math.round(circumference / 1.1));
     for (let i = 0; i < steps; i++) {
-      // Occasional micro-gap in rough street chalk
-      if (rng() < 0.06) continue;
+      if (rng() < 0.08) continue;
       const angle = (Math.PI * 2 * i) / steps;
-      const radialJitter = (rng() - 0.5) * 1.6;
+      const radialJitter = (rng() - 0.5) * 2.6;
       const x = Math.round(center.x + Math.cos(angle) * (radius + radialJitter));
       const y = Math.round(center.y + Math.sin(angle) * (radius + radialJitter));
-      const size = rng() > 0.62 ? 2 : 1;
-      ctx.fillStyle = rng() > 0.25 ? '#fff3d6' : '#e5d4b0';
+      const size = rng() > 0.66 ? 2 : 1;
+      ctx.fillStyle = rng() > 0.28 ? '#fff3d6' : '#e5d4b0';
+      ctx.globalAlpha = 0.55 + rng() * 0.42;
       ctx.fillRect(x, y, size, size);
 
-      // Occasional outer chalk dust speck
-      if (rng() < 0.16) {
-        const dx = Math.round((rng() - 0.5) * 5);
-        const dy = Math.round((rng() - 0.5) * 5);
-        ctx.fillStyle = 'rgba(255, 243, 214, 0.45)';
+      if (rng() < 0.24) {
+        const dx = Math.round((rng() - 0.5) * 7);
+        const dy = Math.round((rng() - 0.5) * 7);
+        ctx.fillStyle = '#fff3d6';
+        ctx.globalAlpha = 0.22 + rng() * 0.25;
         ctx.fillRect(x + dx, y + dy, 1, 1);
       }
     }
+    ctx.globalAlpha = 1;
 
     // Subtle hand-drawn center cross inside target ring
     const cx = Math.round(center.x);
     const cy = Math.round(center.y);
-    ctx.fillStyle = 'rgba(255, 243, 214, 0.42)';
-    ctx.fillRect(cx - 4, cy, 3, 1);
-    ctx.fillRect(cx + 2, cy, 3, 1);
-    ctx.fillRect(cx, cy - 4, 1, 3);
-    ctx.fillRect(cx, cy + 2, 1, 3);
+    ctx.fillStyle = 'rgba(255, 243, 214, 0.48)';
+    ctx.fillRect(cx - 5, cy, 4, 1);
+    ctx.fillRect(cx + 2, cy, 4, 1);
+    ctx.fillRect(cx, cy - 5, 1, 4);
+    ctx.fillRect(cx, cy + 2, 1, 4);
     ctx.fillRect(cx, cy, 1, 1);
   }
 
@@ -703,19 +801,42 @@ export class GameRenderer {
     const maxX = Math.round(arc.maxX);
     const baseY = Math.round(arc.y);
 
-    // Subtle dusty under-streak
-    ctx.fillStyle = 'rgba(255, 243, 214, 0.14)';
-    ctx.fillRect(minX, baseY - 1, maxX - minX, 3);
+    // Dusty chalk smudge bed under launch line
+    ctx.fillStyle = 'rgba(255, 243, 214, 0.13)';
+    ctx.fillRect(minX - 2, baseY - 2, maxX - minX + 4, 5);
 
-    // Hand-stippled baseline chalk line with subtle upward curved ends
+    // Multi-stroke powdery chalk baseline with curved end-wings
+    ctx.save();
+    for (let seg = minX; seg < maxX; seg += 14) {
+      const segEnd = Math.min(maxX, seg + 12 + Math.round(rng() * 4));
+      const edgeDistA = Math.min(seg - minX, maxX - seg);
+      const edgeDistB = Math.min(segEnd - minX, maxX - segEnd);
+      const liftA = edgeDistA < 18 ? ((18 - edgeDistA) / 18) * 5 : 0;
+      const liftB = edgeDistB < 18 ? ((18 - edgeDistB) / 18) * 5 : 0;
+      ctx.strokeStyle = rng() > 0.25 ? 'rgba(255, 243, 214, 0.78)' : 'rgba(230, 214, 181, 0.62)';
+      ctx.lineWidth = 1.4 + rng() * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(seg, baseY - liftA + (rng() - 0.5) * 1.4);
+      ctx.lineTo(segEnd, baseY - liftB + (rng() - 0.5) * 1.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Powdery chalk stipple & scattered dust specks
     for (let x = minX; x <= maxX; x += 2) {
-      if (rng() < 0.05) continue;
+      if (rng() < 0.08) continue;
       const edgeDist = Math.min(x - minX, maxX - x);
       const curveLift = edgeDist < 18 ? Math.round(((18 - edgeDist) / 18) * 5) : 0;
-      const jy = Math.round((rng() - 0.5) * 1.2);
+      const jy = Math.round((rng() - 0.5) * 1.8);
       ctx.fillStyle = rng() > 0.25 ? '#fff3d6' : '#e6d6b5';
+      ctx.globalAlpha = 0.65 + rng() * 0.35;
       ctx.fillRect(x, baseY - curveLift + jy, rng() > 0.5 ? 2 : 1, rng() > 0.7 ? 2 : 1);
+      if (rng() < 0.22) {
+        ctx.globalAlpha = 0.3;
+        ctx.fillRect(x + Math.round((rng() - 0.5) * 4), baseY - curveLift + Math.round((rng() - 0.5) * 6), 1, 1);
+      }
     }
+    ctx.globalAlpha = 1;
 
     // Chalk baseline tick marks & center notch
     for (let x = minX + 16; x <= maxX - 16; x += 24) {
@@ -1140,14 +1261,38 @@ export class GameRenderer {
     const x = Math.round(marble.pos.x);
     const y = Math.round(marble.pos.y);
 
-    // Ground SE shadow
-    if (sprites) {
-      ctx.drawImage(
-        sprites.shadow,
-        x - sprites.center + 2,
-        y - sprites.center + 3,
-      );
+    // Dynamic ground drop-shadow shifting cleanly with travel angle & speed
+    const vx = marble.vel.x;
+    const vy = marble.vel.y;
+    const speed = Math.hypot(vx, vy);
+    const speedFrac = clamp(speed / 440, 0, 1);
+    const travelAngle = speed > 6 ? Math.atan2(vy, vx) : 0.65;
+    const shadowOffX = 2.2 + clamp(vx / 420, -1, 1) * 1.9;
+    const shadowOffY = 3.1 + clamp(vy / 420, -1, 1) * 1.9 + speedFrac * 0.8;
+    const stretch = 1 + speedFrac * 0.18;
+
+    ctx.save();
+    ctx.translate(x + shadowOffX, y + shadowOffY);
+    ctx.rotate(travelAngle);
+    // Soft outer penumbra
+    ctx.fillStyle = 'rgba(24, 14, 28, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, (r + 1.8) * stretch, r * 0.9 + 1.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tighter contact shadow under marble
+    ctx.fillStyle = 'rgba(20, 11, 24, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(-0.4, -0.4, (r - 0.2) * stretch, r * 0.82, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Subtle refracted glass caustic spot cast onto ground (for translucent glass marbles)
+    if (marble.visual.pattern !== 'metallic') {
+      ctx.fillStyle = marble.visual.baseColor;
+      ctx.globalAlpha = 0.24;
+      ctx.beginPath();
+      ctx.ellipse(r * 0.28, r * 0.18, r * 0.36, r * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
 
     // Golden aura pulse around the Raja Goli
     if (marble.kind === 'raja') {
@@ -1180,17 +1325,17 @@ export class GameRenderer {
       return;
     }
 
-    // Base sphere
+    // Layer 1: Translucent base glass sphere
     ctx.drawImage(sprites.baseSphere, x - sprites.center, y - sprites.center);
 
-    // Clipped rolling internal pattern driven by rollAngle & rollDist
+    // Layer 2: Clipped rolling internal cat's-eye / swirl pattern driven by rollAngle & rollDist
     const tile = sprites.tileSize;
     const rawShift = marble.rollDist % tile;
     const shift = rawShift < 0 ? rawShift + tile : rawShift;
 
     ctx.save();
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(2, r - 0.6), 0, Math.PI * 2);
+    ctx.arc(x, y, Math.max(2, r - 0.8), 0, Math.PI * 2);
     ctx.clip();
     ctx.translate(x, y);
     ctx.rotate(marble.rollAngle);
@@ -1198,7 +1343,7 @@ export class GameRenderer {
     ctx.drawImage(sprites.patternTile, tile * 0.5 - shift, -tile * 0.5);
     ctx.restore();
 
-    // Fixed sphere crescent shade, dark pixel outline, and top-left golden specular glint
+    // Layer 3: Inner glass caustic rim glow, depth dome shadow, crisp curved top-left sun specular
     ctx.drawImage(sprites.overlay, x - sprites.center, y - sprites.center);
   }
 
@@ -1206,7 +1351,7 @@ export class GameRenderer {
     visual: MarbleVisualStyle,
     radius: number,
   ): MarbleSpriteSet | null {
-    const key = `${visual.pattern}|${visual.baseColor}|${visual.secondaryColor}|${visual.swirlColor}|${visual.sheenColor}|${radius}`;
+    const key = `v2|${visual.pattern}|${visual.baseColor}|${visual.secondaryColor}|${visual.swirlColor}|${visual.sheenColor}|${radius}`;
     const cached = this.marbleCache.get(key);
     if (cached) return cached;
 
@@ -1224,7 +1369,7 @@ export class GameRenderer {
       }
     }
 
-    const size = radius * 2 + 6;
+    const size = radius * 2 + 8;
     const center = Math.floor(size * 0.5);
     const tileSize = Math.max(24, radius * 2 + 8);
 
@@ -1234,7 +1379,7 @@ export class GameRenderer {
     const overlayS = createSurface(size, size);
     if (!shadowS || !baseS || !patternS || !overlayS) return null;
 
-    // 1. SE pixel shadow
+    // 1. SE pixel shadow (kept for completeness)
     {
       const sctx = shadowS.ctx;
       sctx.fillStyle = 'rgba(42, 27, 46, 0.34)';
@@ -1243,75 +1388,134 @@ export class GameRenderer {
       sctx.fill();
     }
 
-    // 2. Base pixel sphere with soft warm-lit center
+    // 2. Multi-layered translucent glass base sphere
     {
       const bctx = baseS.ctx;
-      bctx.fillStyle = visual.baseColor;
+      const isMetal = visual.pattern === 'metallic';
+
+      // Deep core glass color
+      bctx.fillStyle = visual.secondaryColor;
       bctx.beginPath();
-      bctx.arc(center, center, radius - 0.4, 0, Math.PI * 2);
+      bctx.arc(center, center, radius - 0.3, 0, Math.PI * 2);
       bctx.fill();
 
-      const grad = bctx.createRadialGradient(
-        center - radius * 0.35,
-        center - radius * 0.35,
+      // Translucent spherical refraction volume
+      const bodyGrad = bctx.createRadialGradient(
+        center - radius * 0.25,
+        center - radius * 0.25,
         1,
         center,
         center,
         radius,
       );
-      grad.addColorStop(0, visual.secondaryColor);
-      grad.addColorStop(0.55, 'rgba(255,255,255,0)');
-      grad.addColorStop(1, 'rgba(20, 12, 24, 0.35)');
-      bctx.fillStyle = grad;
+      bodyGrad.addColorStop(0, isMetal ? visual.sheenColor : visual.baseColor);
+      bodyGrad.addColorStop(0.55, visual.baseColor);
+      bodyGrad.addColorStop(0.88, visual.secondaryColor);
+      bodyGrad.addColorStop(1, 'rgba(18, 10, 24, 0.55)');
+      bctx.fillStyle = bodyGrad;
       bctx.beginPath();
-      bctx.arc(center, center, radius - 0.4, 0, Math.PI * 2);
+      bctx.arc(center, center, radius - 0.3, 0, Math.PI * 2);
       bctx.fill();
+
+      // Soft inner translucent glass depth core
+      if (!isMetal) {
+        const coreGrad = bctx.createRadialGradient(
+          center + radius * 0.22,
+          center + radius * 0.22,
+          1,
+          center + radius * 0.15,
+          center + radius * 0.15,
+          radius * 0.78,
+        );
+        coreGrad.addColorStop(0, 'rgba(255, 248, 224, 0.34)');
+        coreGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.06)');
+        coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        bctx.fillStyle = coreGrad;
+        bctx.beginPath();
+        bctx.arc(center, center, radius - 0.8, 0, Math.PI * 2);
+        bctx.fill();
+      }
     }
 
-    // 3. Seamless tileable internal rolling pattern
+    // 3. Seamless tileable internal rolling pattern (cat's-eye ribbons / helix / bubbles)
     this.paintMarblePatternTile(patternS.ctx, tileSize, visual);
 
-    // 4. Fixed lighting overlay: SE bounce rim, shadow crescent, crisp outline, top-left golden glint
+    // 4. Fixed lighting overlay: translucent rim shadow, inner glass caustic rim glow, crisp curved sun specular
     {
       const octx = overlayS.ctx;
+      const isMetal = visual.pattern === 'metallic';
       octx.save();
       octx.beginPath();
-      octx.arc(center, center, radius, 0, Math.PI * 2);
+      octx.arc(center, center, radius - 0.3, 0, Math.PI * 2);
       octx.clip();
 
-      // Subtle dark crescent on bottom-right
-      octx.strokeStyle = 'rgba(28, 15, 34, 0.42)';
-      octx.lineWidth = Math.max(2, Math.round(radius * 0.28));
+      // Subtle inner sphere Fresnel dark edge on lower-right
+      octx.strokeStyle = 'rgba(22, 12, 28, 0.44)';
+      octx.lineWidth = Math.max(1.8, radius * 0.24);
       octx.beginPath();
-      octx.arc(center + radius * 0.12, center + radius * 0.12, radius * 0.92, -0.15, Math.PI * 0.72);
+      octx.arc(center - radius * 0.1, center - radius * 0.1, radius * 0.98, 0.05, Math.PI * 0.68);
       octx.stroke();
 
-      // Subtle warm golden rim bounce on bottom-right edge
-      octx.strokeStyle = visual.sheenColor;
-      octx.globalAlpha = 0.28;
-      octx.lineWidth = 1;
+      // Inner glass caustic rim glow (focused sunlight refracting out the SE crescent)
+      const causticGrad = octx.createRadialGradient(
+        center + radius * 0.38,
+        center + radius * 0.38,
+        0.5,
+        center + radius * 0.32,
+        center + radius * 0.32,
+        radius * 0.68,
+      );
+      causticGrad.addColorStop(0, isMetal ? 'rgba(226, 232, 240, 0.42)' : 'rgba(255, 246, 214, 0.68)');
+      causticGrad.addColorStop(
+        0.45,
+        visual.sheenColor === '#ffffff' ? 'rgba(200, 245, 255, 0.25)' : 'rgba(255, 224, 150, 0.26)',
+      );
+      causticGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      octx.fillStyle = causticGrad;
       octx.beginPath();
-      octx.arc(center, center, radius - 1.5, 0.2, Math.PI * 0.55);
+      octx.arc(center, center, radius - 0.8, 0, Math.PI * 2);
+      octx.fill();
+
+      // Thin glowing inner caustic arc along bottom-right glass wall
+      octx.strokeStyle = isMetal ? '#e2e8f0' : visual.sheenColor;
+      octx.globalAlpha = isMetal ? 0.36 : 0.62;
+      octx.lineWidth = 1.4;
+      octx.beginPath();
+      octx.arc(center, center, radius - 1.7, 0.18, Math.PI * 0.56);
+      octx.stroke();
+
+      // Soft secondary sky reflection rim on top-left
+      octx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+      octx.globalAlpha = 0.55;
+      octx.lineWidth = 1.2;
+      octx.beginPath();
+      octx.arc(center, center, radius - 1.5, Math.PI * 1.05, Math.PI * 1.48);
       octx.stroke();
       octx.globalAlpha = 1;
 
       octx.restore();
 
-      // Crisp 1px pixel dark outline around sphere
-      octx.strokeStyle = '#2a1b2e';
+      // Crisp dark rim outline
+      octx.strokeStyle = '#241529';
       octx.lineWidth = 1.2;
       octx.beginPath();
       octx.arc(center, center, radius - 0.3, 0, Math.PI * 2);
       octx.stroke();
 
-      // Fixed top-left golden-hour specular glint
-      const gx = Math.round(center - radius * 0.42);
-      const gy = Math.round(center - radius * 0.42);
-      octx.fillStyle = '#f5b971';
-      octx.fillRect(gx - 1, gy, 3, 3);
-      octx.fillStyle = '#fff8dc';
-      octx.fillRect(gx, gy, 2, 2);
-      octx.fillRect(gx + 2, gy - 1, 1, 1);
+      // Crisp curved top-left sun specular crescent + pinpoint glare
+      octx.save();
+      octx.strokeStyle = '#fff9e6';
+      octx.lineWidth = Math.max(1.6, radius * 0.16);
+      octx.lineCap = 'round';
+      octx.beginPath();
+      octx.arc(center, center, Math.max(2.5, radius * 0.62), Math.PI * 1.12, Math.PI * 1.40);
+      octx.stroke();
+
+      octx.fillStyle = '#ffffff';
+      octx.beginPath();
+      octx.arc(center - radius * 0.44, center - radius * 0.36, Math.max(1.1, radius * 0.12), 0, Math.PI * 2);
+      octx.fill();
+      octx.restore();
     }
 
     const set: MarbleSpriteSet = {
@@ -1335,23 +1539,49 @@ export class GameRenderer {
     const mid = tileSize * 0.5;
     switch (visual.pattern) {
       case 'catseye': {
-        // S-curve glass petal vane inside transparent marble
-        ctx.fillStyle = visual.swirlColor;
+        // Multi-layered translucent glass cat's-eye ribbon vanes + luminous inner core
+        ctx.fillStyle = visual.secondaryColor;
+        ctx.globalAlpha = 0.38;
         for (let x = -tileSize; x < tileSize * 2; x += 2) {
-          const wave = Math.sin((x / tileSize) * Math.PI * 2) * (tileSize * 0.18);
+          const wave = Math.sin((x / tileSize) * Math.PI * 2) * (tileSize * 0.22);
+          ctx.fillRect(x, Math.round(mid + wave - 5), 3, 10);
+        }
+        ctx.fillStyle = visual.swirlColor;
+        ctx.globalAlpha = 0.85;
+        for (let x = -tileSize; x < tileSize * 2; x += 2) {
+          const wave = Math.sin((x / tileSize) * Math.PI * 2) * (tileSize * 0.2);
           ctx.fillRect(x, Math.round(mid + wave - 3), 3, 6);
         }
-        ctx.fillStyle = visual.sheenColor;
+        // Secondary twisted companion vane
+        ctx.fillStyle = visual.baseColor;
+        ctx.globalAlpha = 0.65;
         for (let x = -tileSize; x < tileSize * 2; x += 2) {
-          const wave = Math.sin((x / tileSize) * Math.PI * 2) * (tileSize * 0.18);
+          const wave = Math.sin((x / tileSize) * Math.PI * 2 + 1.2) * (tileSize * 0.16);
+          ctx.fillRect(x, Math.round(mid + wave - 2), 2, 4);
+        }
+        ctx.fillStyle = visual.sheenColor;
+        ctx.globalAlpha = 0.92;
+        for (let x = -tileSize; x < tileSize * 2; x += 2) {
+          const wave = Math.sin((x / tileSize) * Math.PI * 2) * (tileSize * 0.2);
           ctx.fillRect(x, Math.round(mid + wave - 1), 2, 2);
         }
+        ctx.globalAlpha = 1;
         break;
       }
 
       case 'swirl': {
-        // Intertwined diagonal helical ribbons
+        // Intertwined diagonal helical ribbons with translucent depth edge
+        ctx.strokeStyle = visual.secondaryColor;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 4.5;
+        for (let offset = -tileSize; offset <= tileSize; offset += tileSize * 0.5) {
+          ctx.beginPath();
+          ctx.moveTo(offset - 1, 0);
+          ctx.lineTo(offset + tileSize * 0.5 - 1, tileSize);
+          ctx.stroke();
+        }
         ctx.strokeStyle = visual.swirlColor;
+        ctx.globalAlpha = 0.88;
         ctx.lineWidth = 3;
         for (let offset = -tileSize; offset <= tileSize; offset += tileSize * 0.5) {
           ctx.beginPath();
@@ -1360,23 +1590,25 @@ export class GameRenderer {
           ctx.stroke();
         }
         ctx.strokeStyle = visual.sheenColor;
-        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.82;
+        ctx.lineWidth = 1.4;
         for (let offset = -tileSize; offset <= tileSize; offset += tileSize * 0.5) {
           ctx.beginPath();
           ctx.moveTo(offset + 4, 0);
           ctx.lineTo(offset + tileSize * 0.5 + 4, tileSize);
           ctx.stroke();
         }
+        ctx.globalAlpha = 1;
         break;
       }
 
       case 'metallic': {
-        // Brushed steel band + dark machining groove
+        // Brushed steel band + machined specular groove
         ctx.fillStyle = visual.swirlColor;
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = 0.62;
         ctx.fillRect(0, Math.round(mid - 3), tileSize, 6);
         ctx.fillStyle = visual.sheenColor;
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = 0.8;
         ctx.fillRect(0, Math.round(mid - 1), tileSize, 2);
         ctx.fillRect(Math.round(tileSize * 0.35), 0, 2, tileSize);
         ctx.globalAlpha = 1;
@@ -1387,12 +1619,12 @@ export class GameRenderer {
         // Faceted golden crown shimmer bands (exact periodic repeat across tileSize)
         const step = tileSize / 3;
         ctx.fillStyle = visual.swirlColor;
-        ctx.globalAlpha = 0.65;
+        ctx.globalAlpha = 0.72;
         for (let i = 0; i < 3; i++) {
           ctx.fillRect(Math.round(i * step), Math.round(mid - 4), 4, 8);
         }
         ctx.fillStyle = '#fff8dc';
-        ctx.globalAlpha = 0.78;
+        ctx.globalAlpha = 0.85;
         for (let i = 0; i < 3; i++) {
           ctx.fillRect(Math.round(i * step + 2), Math.round(mid - 2), 3, 3);
         }
@@ -1403,14 +1635,14 @@ export class GameRenderer {
       case 'soda': {
         // Periodic aqua soda glass S-swirl + trapped fizzy air bubbles
         ctx.strokeStyle = visual.swirlColor;
-        ctx.lineWidth = 2.5;
-        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 2.8;
+        ctx.globalAlpha = 0.78;
         ctx.beginPath();
         ctx.moveTo(0, mid);
         ctx.bezierCurveTo(tileSize * 0.33, mid + 6, tileSize * 0.66, mid - 6, tileSize, mid);
         ctx.stroke();
 
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = 0.92;
         ctx.fillStyle = '#ffffff';
         const bubbles = [
           [0.2, 0.28],
@@ -1430,12 +1662,12 @@ export class GameRenderer {
 
       case 'solid':
       default: {
-        // Enamel glaze band + subtle porcelain speckles
+        // Translucent cobalt glass deep swirl band + internal glints
         ctx.fillStyle = visual.swirlColor;
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = 0.62;
         ctx.fillRect(0, Math.round(mid - 2), tileSize, 4);
         ctx.fillStyle = visual.sheenColor;
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = 0.55;
         ctx.fillRect(Math.round(tileSize * 0.25), Math.round(mid - 1), 3, 2);
         ctx.fillRect(Math.round(tileSize * 0.7), Math.round(mid - 5), 2, 2);
         ctx.globalAlpha = 1;
@@ -1704,11 +1936,22 @@ export class GameRenderer {
     style: CourtyardStyle,
     elapsedSec: number,
   ): void {
-    const baseAlpha = style === 'mango-shade' ? 0.16 : 0.10;
+    const baseAlpha = style === 'mango-shade' ? 0.17 : 0.11;
     ctx.save();
-    ctx.fillStyle = '#1b1024';
-    ctx.globalAlpha = baseAlpha;
+    ctx.fillStyle = '#190e20';
 
+    // Swaying overhanging neem/mango branch silhouette shadows along top-left & edges
+    const branchSway = Math.sin(elapsedSec * 0.85) * 3;
+    ctx.globalAlpha = baseAlpha * 0.75;
+    ctx.beginPath();
+    ctx.moveTo(0, 48);
+    ctx.lineTo(78 + branchSway, 72);
+    ctx.lineTo(66 + branchSway, 82);
+    ctx.lineTo(0, 62);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.globalAlpha = baseAlpha;
     for (let i = 0; i < MANGO_LEAF_CLUSTERS.length; i++) {
       const leaf = MANGO_LEAF_CLUSTERS[i];
       const swayX = Math.sin(elapsedSec * 1.1 + leaf.phase) * 4.5;
@@ -1720,6 +1963,9 @@ export class GameRenderer {
       ctx.rotate(swayAng);
       ctx.beginPath();
       ctx.ellipse(0, 0, leaf.rx, leaf.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(leaf.rx * 0.45, leaf.ry * 0.95, leaf.rx * 0.72, leaf.ry * 0.78, 0.35, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }

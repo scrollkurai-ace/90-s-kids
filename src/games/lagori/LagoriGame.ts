@@ -414,7 +414,8 @@ export class LagoriGame implements MountedGameSession {
           this.audio.playStoneShatter();
           this.juice.triggerShake(8, ev.dir);
           this.juice.triggerHitStop(55);
-          this.juice.spawnChalkBurst(ev.pos, 22, '#fff3d6');
+          this.juice.spawnChalkBurst(ev.pos, 22, '#e5c9a8');
+          this.juice.spawnChalkBurst({ x: ev.pos.x, y: ev.pos.y + 4 }, 14, '#c47c5a');
           this.juice.spawnSparkBurst(ev.pos, '#ffd447', 16);
           this.juice.spawnPopup(ev.pos, 'SHATTER! +150', '#ffd447');
           break;

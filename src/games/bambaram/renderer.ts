@@ -63,10 +63,34 @@ function createSurface(width: number, height: number): {
   return null;
 }
 
+interface NailSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  px: number;
+  py: number;
+  age: number;
+  life: number;
+  color: string;
+}
+
+interface DirtScratch {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  age: number;
+  life: number;
+}
+
 export class BambaramRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private cachedBackdrop: OffscreenSurface | null = null;
+  private nailSparks: NailSpark[] = [];
+  private dirtScratches: DirtScratch[] = [];
+  private lastElapsedSec = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -82,6 +106,10 @@ export class BambaramRenderer {
   public render(params: BambaramRenderParams): void {
     const ctx = this.ctx;
     if (!ctx) return;
+
+    const dt = this.lastElapsedSec > 0 ? clamp(params.elapsedSec - this.lastElapsedSec, 0, 0.08) : 0;
+    this.lastElapsedSec = params.elapsedSec;
+    this.updateDynamicEffects(params.state, dt, params.elapsedSec);
 
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#2a1b2e';
@@ -105,6 +133,7 @@ export class BambaramRenderer {
 
     // Subtle pulsing chalk warning glow when player is near edge or wobbling
     this.drawArenaAlerts(ctx, params.state, params.elapsedSec);
+    this.drawDynamicDirtScratches(ctx);
 
     // Gyroscopic trails
     this.drawTopTrail(ctx, params.state.player);
@@ -138,6 +167,7 @@ export class BambaramRenderer {
     for (let i = 0; i < tops.length; i++) {
       this.drawTopEntity(ctx, tops[i], params.elapsedSec);
     }
+    this.drawNailSparks(ctx);
 
     // Circular cotton-cord tension meter & whip-launch visuals
     if (params.state.phase === 'whip-launch') {
@@ -164,11 +194,125 @@ export class BambaramRenderer {
   }
 
   public destroy(): void {
+    this.nailSparks.length = 0;
+    this.dirtScratches.length = 0;
     if (this.cachedBackdrop) {
       this.cachedBackdrop.width = 0;
       this.cachedBackdrop.height = 0;
       this.cachedBackdrop = null;
     }
+  }
+
+  private updateDynamicEffects(
+    state: BambaramState,
+    dt: number,
+    elapsedSec: number,
+  ): void {
+    if (dt <= 0) return;
+
+    // Update earth scratch rings left by spinning steel nail tips
+    let sw = 0;
+    for (let i = 0; i < this.dirtScratches.length; i++) {
+      const s = this.dirtScratches[i];
+      s.age += dt;
+      if (s.age >= s.life) continue;
+      this.dirtScratches[sw++] = s;
+    }
+    this.dirtScratches.length = sw;
+
+    // Update steel nail sparks + trails
+    let kw = 0;
+    for (let i = 0; i < this.nailSparks.length; i++) {
+      const sp = this.nailSparks[i];
+      sp.age += dt;
+      if (sp.age >= sp.life) continue;
+      sp.px = sp.x;
+      sp.py = sp.y;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vx *= Math.exp(-5.5 * dt);
+      sp.vy *= Math.exp(-5.5 * dt);
+      this.nailSparks[kw++] = sp;
+    }
+    this.nailSparks.length = kw;
+
+    if (state.phase !== 'wave-active') return;
+
+    const allTops: TopEntity[] = [state.player, ...state.rivals];
+    for (let i = 0; i < allTops.length; i++) {
+      const top = allTops[i];
+      if (top.removed || top.rpm <= 1) continue;
+      const spd = Math.hypot(top.vel.x, top.vel.y);
+      if (spd > 35 && this.dirtScratches.length < 48 && Math.floor((elapsedSec * 20 + i * 7)) % 3 === 0) {
+        this.dirtScratches.push({
+          x: top.pos.x,
+          y: top.pos.y,
+          angle: top.spinAngle,
+          radius: 4 + (top.isWobbling ? 3 : 1),
+          age: 0,
+          life: 0.9,
+        });
+      }
+
+      // Emit bright steel-nail tip contact sparks on Nail Bash lunge & clash flash
+      if (top.bashTimer > 0 || top.hitFlashTimer > 0.04) {
+        const sparkCount = top.bashTimer > 0 ? 3 : 2;
+        for (let k = 0; k < sparkCount; k++) {
+          if (this.nailSparks.length >= 64) break;
+          const a = top.spinAngle + k * 2.1 + elapsedSec * 19;
+          const v = 90 + ((k * 43 + Math.floor(elapsedSec * 100)) % 95);
+          const ox = top.pos.x + Math.cos(a) * 4;
+          const oy = top.pos.y + Math.sin(a) * 4;
+          this.nailSparks.push({
+            x: ox,
+            y: oy,
+            px: top.pos.x,
+            py: top.pos.y,
+            vx: Math.cos(a) * v - top.vel.x * 0.25,
+            vy: Math.sin(a) * v - top.vel.y * 0.25,
+            age: 0,
+            life: 0.22 + (k % 2) * 0.08,
+            color: top.bashTimer > 0 ? (k === 0 ? '#ffffff' : '#56f2ff') : (k === 0 ? '#fff9df' : '#ffd966'),
+          });
+        }
+      }
+    }
+  }
+
+  private drawDynamicDirtScratches(ctx: DrawCtx): void {
+    if (this.dirtScratches.length === 0) return;
+    ctx.save();
+    ctx.strokeStyle = '#5a2d20';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < this.dirtScratches.length; i++) {
+      const s = this.dirtScratches[i];
+      const t = clamp(s.age / s.life, 0, 1);
+      ctx.globalAlpha = (1 - t) * 0.28;
+      ctx.beginPath();
+      ctx.arc(Math.round(s.x), Math.round(s.y), s.radius, s.angle, s.angle + 1.45);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawNailSparks(ctx: DrawCtx): void {
+    if (this.nailSparks.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.nailSparks.length; i++) {
+      const sp = this.nailSparks[i];
+      const t = clamp(sp.age / sp.life, 0, 1);
+      ctx.globalAlpha = 1 - t;
+      ctx.strokeStyle = sp.color;
+      ctx.lineWidth = 1.8 - t * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(sp.px), Math.round(sp.py));
+      ctx.lineTo(Math.round(sp.x), Math.round(sp.y));
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(sp.x) - 1, Math.round(sp.y) - 1, 2, 2);
+    }
+    ctx.restore();
   }
 
   private getBackdropSurface(): OffscreenSurface | null {
@@ -305,13 +449,31 @@ export class BambaramRenderer {
     ctx.fillStyle = '#9f6045';
     ctx.fill();
 
-    // Subtle concentric broom/top-spin scratch marks on dirt
-    ctx.strokeStyle = 'rgba(72, 36, 26, 0.16)';
+    // Subtle concentric broom/steel-nail earth scratch rings carved into dirt
+    ctx.strokeStyle = 'rgba(72, 36, 26, 0.22)';
     ctx.lineWidth = 1;
-    for (const ringR of [36, 72, 104]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-      ctx.stroke();
+    for (const ringR of [24, 38, 56, 74, 96, 114]) {
+      for (let seg = 0; seg < 4; seg++) {
+        const a0 = seg * 1.55 + (rng() - 0.5) * 0.35;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR + (rng() - 0.5) * 3, a0, a0 + 0.8 + rng() * 0.5);
+        ctx.stroke();
+      }
+    }
+
+    // Scattered fallen neem leaves around outside corners of dirt courtyard
+    for (let i = 0; i < 16; i++) {
+      const a = (Math.PI * 2 * i) / 16 + rng() * 0.2;
+      const d = r + 18 + rng() * 24;
+      const lx = Math.round(cx + Math.cos(a) * d);
+      const ly = Math.round(cy + Math.sin(a) * d);
+      if (lx < 16 || lx > 344 || ly < 56 || ly > 584) continue;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(rng() * Math.PI);
+      ctx.fillStyle = rng() > 0.5 ? '#587842' : '#b88b4a';
+      ctx.fillRect(-3, -1, 6, 2);
+      ctx.restore();
     }
     ctx.restore();
 
@@ -330,18 +492,36 @@ export class BambaramRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // Hand-stippled crisp lime-chalk boundary ring
-    const steps = Math.round((Math.PI * 2 * r) / 1.3);
+    // Rich powdery hand-stippled lime-chalk boundary ring (multi-pass organic strokes + dust)
+    ctx.save();
+    for (let s = 0; s < 36; s++) {
+      const a0 = (Math.PI * 2 * s) / 36;
+      const a1 = a0 + (Math.PI * 2) / 36 * (0.72 + rng() * 0.28);
+      ctx.strokeStyle = rng() > 0.25 ? 'rgba(255, 243, 214, 0.65)' : 'rgba(230, 211, 173, 0.5)';
+      ctx.lineWidth = 1.5 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + (rng() - 0.5) * 2.2, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const steps = Math.round((Math.PI * 2 * r) / 1.15);
     for (let i = 0; i < steps; i++) {
-      if (rng() < 0.05) continue;
+      if (rng() < 0.07) continue;
       const a = (Math.PI * 2 * i) / steps;
-      const jit = (rng() - 0.5) * 1.8;
+      const jit = (rng() - 0.5) * 2.4;
       const x = Math.round(cx + Math.cos(a) * (r + jit));
       const y = Math.round(cy + Math.sin(a) * (r + jit));
       const size = rng() > 0.55 ? 2 : 1;
       ctx.fillStyle = rng() > 0.2 ? '#fff3d6' : '#e6d3ad';
+      ctx.globalAlpha = 0.6 + rng() * 0.4;
       ctx.fillRect(x, y, size, size);
+      if (rng() < 0.22) {
+        ctx.globalAlpha = 0.26;
+        ctx.fillRect(x + Math.round((rng() - 0.5) * 6), y + Math.round((rng() - 0.5) * 6), 1, 1);
+      }
     }
+    ctx.globalAlpha = 1;
 
     // Inner bullseye chalk cross & inner battle ring
     ctx.save();
@@ -588,8 +768,27 @@ export class BambaramRenderer {
     // Ground SE drop shadow
     ctx.fillStyle = 'rgba(20, 9, 24, 0.45)';
     ctx.beginPath();
-    ctx.ellipse(cx + 3, cy + 4, r, r * 0.86, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 3, cy + 4, r + 0.5, r * 0.88, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // RPM-proportional rotational motion-blur aura arcs around fast-spinning top
+    const speedRatio = clamp(top.rpm / 100, 0, 1);
+    if (speedRatio > 0.12) {
+      const blurSweep = 0.5 + speedRatio * 1.35;
+      const blurAlpha = 0.14 + speedRatio * 0.36;
+      ctx.strokeStyle = top.isTurbo
+        ? `rgba(255, 226, 166, ${blurAlpha.toFixed(2)})`
+        : top.isPlayer
+          ? `rgba(56, 183, 100, ${(blurAlpha * 0.85).toFixed(2)})`
+          : `rgba(245, 185, 113, ${(blurAlpha * 0.78).toFixed(2)})`;
+      ctx.lineWidth = 1.6 + speedRatio * 1.2;
+      for (let b = 0; b < 3; b++) {
+        const a0 = top.spinAngle + (Math.PI * 2 * b) / 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 2.4, a0, a0 + blurSweep * 0.65);
+        ctx.stroke();
+      }
+    }
 
     // Outer pixel outline
     ctx.fillStyle = '#170d1b';
@@ -597,51 +796,89 @@ export class BambaramRenderer {
     ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Brass/steel spinning rim
+    // Brass/steel spinning outer rim
     ctx.fillStyle = top.hitFlashTimer > 0 ? '#ffffff' : top.palette.tipColor;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Lathe-turned tamarind wood shoulder
+    // Lathe-turned tamarind wood base shoulder
     ctx.fillStyle = top.palette.woodShade;
     ctx.beginPath();
-    ctx.arc(cx, cy, r - 2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r - 1.8, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = top.palette.woodBase;
     ctx.beginPath();
-    ctx.arc(cx - 1, cy - 1, r - 3, 0, Math.PI * 2);
+    ctx.arc(cx - 0.8, cy - 0.8, r - 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Painted lacquer collar ring
-    ctx.strokeStyle = top.palette.stripeColor;
-    ctx.lineWidth = 3;
+    // Stepped lathe-turned wood groove rings + glossy painted crimson/gold/emerald horizontal bands
+    // Outer painted lacquer band (player emerald / rival crimson-stripe)
+    ctx.strokeStyle = top.isPlayer ? '#16a34a' : '#dc2626';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(4, r - 5.5), 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.max(4, r - 4.2), 0, Math.PI * 2);
     ctx.stroke();
 
-    // Rotating wood-grain / spin blur spoke arcs
-    const speedRatio = clamp(top.rpm / 100, 0, 1);
-    const spokeSpan = 0.45 + speedRatio * 0.9;
-    ctx.strokeStyle = top.isTurbo ? '#ffe2a6' : top.palette.trimColor;
-    ctx.lineWidth = 1.6;
+    // Dark lathe-turned wood groove separator
+    ctx.strokeStyle = '#2a1518';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(3, r - 5.6), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Glossy antique gold band
+    ctx.strokeStyle = top.isTurbo ? '#fef08a' : '#facc15';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(3, r - 7.0), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner crimson/emerald accent ring
+    ctx.strokeStyle = top.isPlayer ? '#dc2626' : top.palette.stripeColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(2.5, r - 9.0), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // RPM-proportional rotational motion-blur arcs across painted lacquer bands
+    const spokeSpan = 0.35 + speedRatio * 1.45;
+    ctx.strokeStyle = top.isTurbo ? '#ffffff' : '#ffe2a6';
+    ctx.globalAlpha = 0.45 + speedRatio * 0.45;
+    ctx.lineWidth = 1.5;
     for (let k = 0; k < 2; k++) {
       const a0 = top.spinAngle + k * Math.PI;
       ctx.beginPath();
-      ctx.arc(cx, cy, Math.max(3, r - 4), a0, a0 + spokeSpan);
+      ctx.arc(cx, cy, Math.max(3, r - 4.2), a0, a0 + spokeSpan);
       ctx.stroke();
     }
+    ctx.strokeStyle = top.palette.trimColor;
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 2; k++) {
+      const a0 = top.spinAngle + Math.PI * 0.5 + k * Math.PI;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2.5, r - 7.2), a0, a0 + spokeSpan * 0.78);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
 
-    // Center raised wooden crown + metal tip peg
+    // Glossy top-left lacquer specular highlight arc
+    ctx.strokeStyle = 'rgba(255, 250, 232, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(3, r - 3.6), Math.PI * 1.08, Math.PI * 1.45);
+    ctx.stroke();
+
+    // Center raised wooden crown + gleaming steel nail tip peg
     ctx.fillStyle = '#2a1b2e';
     ctx.beginPath();
-    ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 4.4, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = top.isPlayer ? '#fff3d6' : '#ffd966';
+    ctx.fillStyle = top.bashTimer > 0 ? '#56f2ff' : top.isPlayer ? '#e2e8f0' : '#f5b971';
     ctx.beginPath();
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
@@ -709,12 +946,15 @@ export class BambaramRenderer {
       ctx.stroke();
     }
 
-    // Coiled cotton cord rings in center
+    // Coiled cotton cord rings in center (unwinding dynamically as tension builds)
+    const coiledVisible = tension < 0.85 ? 3 : tension < 0.95 ? 2 : 1;
     ctx.strokeStyle = '#e7d7b8';
     ctx.lineWidth = 2;
-    for (const coilR of [16, 12, 8]) {
+    const coilRadii = [16, 12, 8];
+    for (let ci = 0; ci < coiledVisible; ci++) {
+      const coilR = coilRadii[ci];
       ctx.beginPath();
-      ctx.arc(mx, my, coilR, 0, Math.PI * 2);
+      ctx.arc(mx, my, coilR, tension * 1.4, Math.PI * 2 + tension * 0.5);
       ctx.stroke();
     }
     ctx.fillStyle = '#9c522b';
@@ -722,28 +962,59 @@ export class BambaramRenderer {
     ctx.arc(mx, my, 6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pull cord line & aim preview while dragging
+    // Uncoiled cotton cord whip curve & aim preview while dragging
     if (whip && whip.isDragging && !whip.isCancelled) {
       const pullX = clamp(mx + whip.pullOffset.x, 18, VIRTUAL_WIDTH - 18);
       const pullY = clamp(my + whip.pullOffset.y, 120, VIRTUAL_HEIGHT - 16);
+      const dx = pullX - mx;
+      const dy = pullY - my;
+      const distLen = Math.max(1, Math.hypot(dx, dy));
+      const perpX = -dy / distLen;
+      const perpY = dx / distLen;
+      const whipAmp = (1 - tension * 0.55) * 12 + Math.sin(elapsedSec * 14) * (tension > 0.75 ? 2.5 : 1);
+
+      const traceWhipCurve = () => {
+        ctx.beginPath();
+        const segs = 12;
+        for (let s = 0; s <= segs; s++) {
+          const t = s / segs;
+          const wave = Math.sin(t * Math.PI * (1 + tension * 0.8)) * whipAmp * (1 - t * 0.25);
+          const wx = mx + dx * t + perpX * wave;
+          const wy = my + dy * t + perpY * wave;
+          if (s === 0) ctx.moveTo(wx, wy);
+          else ctx.lineTo(wx, wy);
+        }
+      };
 
       ctx.strokeStyle = '#2a1b2e';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.lineTo(pullX, pullY);
+      ctx.lineWidth = 4.4;
+      traceWhipCurve();
       ctx.stroke();
 
-      ctx.strokeStyle = whip.inSweetSpot ? '#ffd966' : '#fff3d6';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.lineTo(pullX, pullY);
+      ctx.strokeStyle = whip.inSweetSpot ? '#ffd966' : '#f3e5c6';
+      ctx.lineWidth = 2.2;
+      traceWhipCurve();
       ctx.stroke();
 
+      // Braided cotton cord knots along whip curve
+      ctx.fillStyle = '#d9b88c';
+      for (const kt of [0.25, 0.55, 0.82]) {
+        const wave = Math.sin(kt * Math.PI * (1 + tension * 0.8)) * whipAmp * (1 - kt * 0.25);
+        ctx.fillRect(
+          Math.round(mx + dx * kt + perpX * wave) - 1,
+          Math.round(my + dy * kt + perpY * wave) - 1,
+          2,
+          2,
+        );
+      }
+
+      ctx.fillStyle = '#2a1b2e';
+      ctx.beginPath();
+      ctx.arc(Math.round(pullX), Math.round(pullY), 6, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = whip.inSweetSpot ? '#ffd966' : '#fff3d6';
       ctx.beginPath();
-      ctx.arc(Math.round(pullX), Math.round(pullY), 5, 0, Math.PI * 2);
+      ctx.arc(Math.round(pullX), Math.round(pullY), 4.2, 0, Math.PI * 2);
       ctx.fill();
 
       // Dotted entry trajectory into ring

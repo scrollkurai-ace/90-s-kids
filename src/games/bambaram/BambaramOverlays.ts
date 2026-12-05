@@ -1,6 +1,7 @@
 import { analytics, type AnalyticsRingBuffer } from '../../engine/analytics';
 import { leaderboard, type LeaderboardEntry } from '../../engine/leaderboard';
 import type { IAudioEngine, IStorageService } from '../../engine/types';
+import { ensureTactileOverlayStyles } from '../../ui/HudOverlay';
 import { buildBambaramShareText } from './rules';
 import type { BambaramSnapshot } from './types';
 
@@ -65,6 +66,7 @@ export class BambaramOverlays implements IBambaramOverlays {
     this.audio = audio;
     this.storage = storage;
     this.analyticsBuf = analyticsBuf;
+    ensureTactileOverlayStyles();
 
     this.hudRoot = document.createElement('div');
     this.hudRoot.className = 'goli-hud';
@@ -124,7 +126,7 @@ export class BambaramOverlays implements IBambaramOverlays {
     this.scoreEl.innerHTML = `
       <span class="hud-score-you">KO ${snapshot.koCount}</span>
       <span class="hud-score-sep">•</span>
-      <span style="color:var(--amber-bright);">🪙 ${snapshot.coinsEarned}</span>
+      <span style="color:#facc15;">🪙 ${snapshot.coinsEarned}</span>
     `;
 
     this.waveEl.textContent = `WAVE ${snapshot.wave}`;
@@ -135,10 +137,10 @@ export class BambaramOverlays implements IBambaramOverlays {
 
     const rpm = snapshot.playerRpm;
     const barColor = snapshot.isTurbo
-      ? '#ffd966'
+      ? '#facc15'
       : snapshot.isWobbling
-        ? '#ff5a5f'
-        : '#38b764';
+        ? '#f87171'
+        : '#4ade80';
     const rpmTag =
       snapshot.phase === 'whip-launch'
         ? 'CORD READY'
@@ -149,14 +151,14 @@ export class BambaramOverlays implements IBambaramOverlays {
             : `RPM ${rpm}%`;
 
     this.rpmEl.style.borderColor = snapshot.isWobbling
-      ? 'var(--alert-red)'
+      ? '#f87171'
       : snapshot.isTurbo
-        ? '#ffd966'
-        : 'var(--ink-shadow)';
+        ? '#facc15'
+        : 'rgba(217, 119, 6, 0.62)';
     this.rpmEl.innerHTML = `
       <span>${rpmTag}</span>
-      <span style="display:inline-block;width:28px;height:6px;background:#170d1b;border:1px solid #533a57;overflow:hidden;">
-        <span style="display:block;height:100%;width:${rpm}%;background:${barColor};"></span>
+      <span style="display:inline-block;width:30px;height:6px;background:#121214;border:1px solid #d97706;border-radius:3px;overflow:hidden;">
+        <span style="display:block;height:100%;width:${rpm}%;background:${barColor};transition:width 80ms linear,background-color 120ms ease;"></span>
       </span>
     `;
   }
@@ -206,7 +208,7 @@ export class BambaramOverlays implements IBambaramOverlays {
       <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Bambaram Run Result">
         <div class="modal-header">
           <span class="modal-title">BAMBARAM ARENA</span>
-          <span style="font-size:10px;font-weight:900;color:var(--amber);">
+          <span style="font-size:10px;font-weight:900;color:#facc15;letter-spacing:0.06em;">
             BEST W${bestWave} • ${bestKO} KO
           </span>
         </div>

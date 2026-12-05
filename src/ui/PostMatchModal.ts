@@ -9,6 +9,7 @@ import type { IAudioEngine, IStorageService } from '../engine/types';
 import type { MatchSnapshot } from '../games/goli/types';
 import type { GoliOverlayCallbacks } from './contracts';
 import { escapeHtml, renderRivalAvatarSvg } from './ComicDialogue';
+import { ensureTactileOverlayStyles } from './HudOverlay';
 
 export interface PostMatchExtraHandlers {
   onShareDaily: (snapshot: MatchSnapshot) => void;
@@ -38,6 +39,7 @@ export class PostMatchModal {
 
   public show(snapshot: MatchSnapshot, hasNextRival: boolean): void {
     this.hide();
+    ensureTactileOverlayStyles();
 
     const isWin = snapshot.winner === 'player';
     const isDaily = snapshot.mode === 'daily';
@@ -233,7 +235,7 @@ export class PostMatchModal {
       <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Match Result">
         <div class="modal-header">
           <span class="modal-title">${isEndless ? 'ENDLESS STREAK' : isDaily ? 'DAILY RESULT' : 'MATCH COMPLETE'}</span>
-          <span style="font-size:10px;font-weight:900;color:var(--amber);">
+          <span style="font-size:10px;font-weight:900;color:#facc15;letter-spacing:0.06em;">
             ${isEndless ? '3 HEARTS RUN' : snapshot.isSuddenDeath ? '⚡ RAJA DECIDER' : isDaily ? escapeHtml(snapshot.dailyDateKey ?? '') : `PAR ${snapshot.parShots}`}
           </span>
         </div>

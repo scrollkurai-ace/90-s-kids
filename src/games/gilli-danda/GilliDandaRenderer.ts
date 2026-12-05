@@ -43,11 +43,26 @@ interface WorldPopup {
   life: number;
 }
 
+interface DustKick {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rx: number;
+  ry: number;
+  age: number;
+  life: number;
+  color: string;
+}
+
 export class GilliDandaRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private trailPoints: Array<{ x: number; z: number; alpha: number }> = [];
   private worldPopups: WorldPopup[] = [];
+  private dustKicks: DustKick[] = [];
+  private prevBounces = 0;
+  private prevPhase: GilliDandaState['phase'] = 'flip-aim';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -63,6 +78,9 @@ export class GilliDandaRenderer {
   public resetTrail(): void {
     this.trailPoints.length = 0;
     this.worldPopups.length = 0;
+    this.dustKicks.length = 0;
+    this.prevBounces = 0;
+    this.prevPhase = 'flip-aim';
   }
 
   public spawnWorldPopup(
@@ -106,19 +124,59 @@ export class GilliDandaRenderer {
   }
 
   public updateEffects(dtSec: number): void {
-    if (!Number.isFinite(dtSec) || dtSec <= 0 || this.worldPopups.length === 0) {
+    if (!Number.isFinite(dtSec) || dtSec <= 0) {
       return;
     }
-    let writeIdx = 0;
-    for (let i = 0; i < this.worldPopups.length; i++) {
-      const pop = this.worldPopups[i];
-      pop.age += dtSec;
-      if (pop.age >= pop.life) continue;
-      pop.y += pop.vy * dtSec;
-      pop.vy *= Math.exp(-2.4 * dtSec);
-      this.worldPopups[writeIdx++] = pop;
+    if (this.worldPopups.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this.worldPopups.length; i++) {
+        const pop = this.worldPopups[i];
+        pop.age += dtSec;
+        if (pop.age >= pop.life) continue;
+        pop.y += pop.vy * dtSec;
+        pop.vy *= Math.exp(-2.4 * dtSec);
+        this.worldPopups[writeIdx++] = pop;
+      }
+      this.worldPopups.length = writeIdx;
     }
-    this.worldPopups.length = writeIdx;
+    if (this.dustKicks.length > 0) {
+      let w = 0;
+      for (let i = 0; i < this.dustKicks.length; i++) {
+        const d = this.dustKicks[i];
+        d.age += dtSec;
+        if (d.age >= d.life) continue;
+        d.x += d.vx * dtSec;
+        d.y += d.vy * dtSec;
+        d.vx *= Math.exp(-4.2 * dtSec);
+        d.vy *= Math.exp(-3.5 * dtSec);
+        d.rx += 12 * dtSec;
+        d.ry += 6 * dtSec;
+        this.dustKicks[w++] = d;
+      }
+      this.dustKicks.length = w;
+    }
+  }
+
+  private spawnDustKick(worldX: number, count = 6): void {
+    const colors = ['#d9b084', '#b8835b', '#fff3d6'];
+    for (let i = 0; i < count; i++) {
+      const dir = i % 2 === 0 ? -1 : 1;
+      const spd = 24 + (i % 4) * 14;
+      this.dustKicks.push({
+        x: worldX + dir * 4,
+        y: GROUND_Y + 2,
+        vx: dir * spd,
+        vy: -14 - (i % 3) * 8,
+        rx: 4 + (i % 3) * 1.5,
+        ry: 2.5 + (i % 2),
+        age: 0,
+        life: 0.42 + (i % 3) * 0.08,
+        color: colors[i % colors.length],
+      });
+    }
+    if (this.dustKicks.length > 36) {
+      this.dustKicks.splice(0, this.dustKicks.length - 36);
+    }
   }
 
   public render(params: GilliRenderParams): void {
@@ -140,12 +198,23 @@ export class GilliDandaRenderer {
 
     const camX = state.cameraX;
 
+    // Trigger dust kicks on pit flip or ground bounce impacts
+    if (this.prevPhase === 'flip-aim' && state.phase === 'air-strike') {
+      this.spawnDustKick(PIT_X, 6);
+    }
+    if (state.phase === 'flight' && state.gilli.bounces > this.prevBounces) {
+      this.spawnDustKick(state.gilli.x, state.gilli.bounces === 1 ? 8 : 5);
+    }
+    this.prevBounces = state.gilli.bounces;
+    this.prevPhase = state.phase;
+
     this.drawSkyAndHorizon(ctx, camX, elapsedSec);
-    this.drawCompoundWalls(ctx, camX);
+    this.drawCompoundWalls(ctx, camX, elapsedSec);
     this.drawRoofLedges(ctx, state.roofLedges, camX, elapsedSec);
     this.drawStreetProps(ctx, state.streetProps, camX, elapsedSec);
     this.drawRoadAndMarkers(ctx, camX);
     this.drawGaliPit(ctx, camX);
+    this.drawDustKicks(ctx, camX);
 
     // Update & draw gilli flight trail during smash
     if (state.phase === 'flight' && state.gilli.launchedFromSmash) {
@@ -217,51 +286,100 @@ export class GilliDandaRenderer {
     ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
     ctx.fill();
 
-    // Warm pixel clouds
+    // Warm pixel clouds with sunlit undersides
     const cloudOffsets = [48, 178, 305, 435];
     for (let i = 0; i < cloudOffsets.length; i++) {
       const cx =
         ((cloudOffsets[i] - camX * 0.08 + elapsedSec * 2.5) % 460 + 460) % 460 -
         60;
       const cy = 96 + (i % 2) * 28;
-      ctx.fillStyle = '#9c4e48';
-      ctx.fillRect(Math.round(cx), cy, 42, 8);
-      ctx.fillRect(Math.round(cx) + 8, cy - 5, 24, 5);
+      ctx.fillStyle = '#8b4342';
+      ctx.fillRect(Math.round(cx), cy, 46, 8);
+      ctx.fillRect(Math.round(cx) + 8, cy - 5, 26, 5);
       ctx.fillStyle = '#f5b971';
-      ctx.fillRect(Math.round(cx) + 2, cy + 6, 38, 2);
+      ctx.fillRect(Math.round(cx) + 3, cy + 6, 40, 2);
     }
 
-    // Distant neighborhood rooftop silhouette (parallax 0.2x)
+    // Distant coconut & neem silhouettes + sloped terracotta *odu veedu* village roofs (parallax 0.2x)
     const paraX = Math.floor(camX * 0.2);
     const tileW = 240;
     const startTile = Math.floor(paraX / tileW) - 1;
     const endTile = startTile + 3;
     for (let t = startTile; t <= endTile; t++) {
       const ox = t * tileW - paraX;
-      ctx.fillStyle = '#3c2135';
-      ctx.fillRect(ox, 232, 68, 68);
-      ctx.fillRect(ox + 64, 248, 56, 52);
-      ctx.fillRect(ox + 118, 222, 64, 78);
-      ctx.fillRect(ox + 180, 244, 62, 56);
 
-      // Rooftop water tank + TV antenna
-      ctx.fillStyle = '#2a1b2e';
-      ctx.fillRect(ox + 14, 218, 18, 14);
-      ctx.fillRect(ox + 148, 202, 2, 20);
-      ctx.fillRect(ox + 142, 206, 14, 2);
+      // Swaying distant coconut palm & neem silhouettes behind village rooftops
+      const sway = Math.round(Math.sin(elapsedSec * 1.1 + t) * 2);
+      ctx.fillStyle = '#2e1a2c';
+      ctx.fillRect(ox + 78, 198, 4, 102);
+      ctx.fillRect(ox + 79 + sway, 186, 3, 14);
+      // Coconut frond fan
+      ctx.beginPath();
+      ctx.moveTo(ox + 80 + sway, 186);
+      ctx.lineTo(ox + 58 + sway, 178);
+      ctx.lineTo(ox + 66 + sway, 188);
+      ctx.lineTo(ox + 80 + sway, 186);
+      ctx.lineTo(ox + 102 + sway, 180);
+      ctx.lineTo(ox + 94 + sway, 190);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(ox + 194 + sway, 224, 24, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Warm lit apartment windows
+      // Left sloped *odu veedu* terracotta roof house
+      ctx.fillStyle = '#381e2f';
+      ctx.fillRect(ox + 4, 244, 68, 56);
+      ctx.fillStyle = '#6f2e24';
+      ctx.beginPath();
+      ctx.moveTo(ox - 2, 246);
+      ctx.lineTo(ox + 38, 218);
+      ctx.lineTo(ox + 78, 246);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#9c4330';
+      ctx.beginPath();
+      ctx.moveTo(ox + 2, 246);
+      ctx.lineTo(ox + 38, 222);
+      ctx.lineTo(ox + 72, 246);
+      ctx.closePath();
+      ctx.fill();
+      // Sunlit ridge beam
       ctx.fillStyle = '#f5b971';
-      ctx.fillRect(ox + 12, 246, 6, 8);
-      ctx.fillRect(ox + 26, 246, 6, 8);
-      ctx.fillRect(ox + 132, 236, 7, 9);
-      ctx.fillRect(ox + 152, 236, 7, 9);
+      ctx.fillRect(ox + 28, 218, 20, 2);
+
+      // Center taller village house with veranda + TV antenna
+      ctx.fillStyle = '#311a2c';
+      ctx.fillRect(ox + 114, 228, 72, 72);
+      ctx.fillStyle = '#692a22';
+      ctx.beginPath();
+      ctx.moveTo(ox + 108, 232);
+      ctx.lineTo(ox + 150, 204);
+      ctx.lineTo(ox + 192, 232);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#8f3b2a';
+      ctx.fillRect(ox + 124, 228, 52, 4);
+      ctx.fillStyle = '#2a1b2e';
+      ctx.fillRect(ox + 168, 184, 2, 22);
+      ctx.fillRect(ox + 162, 188, 14, 2);
+
+      // Glowing dusk windows & veranda lantern
+      ctx.fillStyle = '#f5b971';
+      ctx.fillRect(ox + 16, 256, 7, 8);
+      ctx.fillRect(ox + 48, 256, 7, 8);
+      ctx.fillRect(ox + 128, 246, 8, 9);
+      ctx.fillRect(ox + 156, 246, 8, 9);
+      ctx.fillStyle = '#ffe2a6';
+      ctx.fillRect(ox + 18, 258, 3, 4);
+      ctx.fillRect(ox + 130, 248, 4, 4);
     }
   }
 
   private drawCompoundWalls(
     ctx: CanvasRenderingContext2D,
     camX: number,
+    elapsedSec: number,
   ): void {
     const wallTop = 296;
     const wallBottom = 428;
@@ -271,6 +389,21 @@ export class GilliDandaRenderer {
 
     for (let s = startSeg; s <= endSeg; s++) {
       const sx = Math.round(s * segW - camX);
+
+      // Sloped terracotta *odu veedu* house eave / tile roof sitting behind compound wall
+      ctx.fillStyle = '#6d2d22';
+      ctx.beginPath();
+      ctx.moveTo(sx + 20, wallTop - 4);
+      ctx.lineTo(sx + 80, wallTop - 32);
+      ctx.lineTo(sx + 146, wallTop - 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#9c432d';
+      for (let tx = 28; tx < 138; tx += 12) {
+        ctx.fillRect(sx + tx, wallTop - 10, 8, 6);
+      }
+      ctx.fillStyle = '#e59259';
+      ctx.fillRect(sx + 68, wallTop - 34, 24, 3);
 
       // Terracotta compound wall body
       ctx.fillStyle = '#b45436';
@@ -295,11 +428,21 @@ export class GilliDandaRenderer {
         }
       }
 
-      // Compound pillar every 160px
+      // Compound pillar & glowing dusk streetlamp / gate lantern every 160px
       ctx.fillStyle = '#c8603c';
       ctx.fillRect(sx, wallTop - 10, 14, wallBottom - wallTop + 10);
       ctx.fillStyle = '#ffe2a6';
       ctx.fillRect(sx - 2, wallTop - 12, 18, 4);
+
+      const lampGlow = 0.24 + 0.08 * Math.sin(elapsedSec * 4 + s);
+      ctx.fillStyle = `rgba(250, 204, 21, ${lampGlow.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx + 7, wallTop - 22, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2a1b2e';
+      ctx.fillRect(sx + 4, wallTop - 26, 6, 14);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(sx + 5, wallTop - 24, 4, 5);
 
       // Nostalgic warm chalk wall patch
       if (Math.abs(s) % 2 === 1) {
@@ -589,20 +732,61 @@ export class GilliDandaRenderer {
     const px = Math.round(PIT_X - camX);
     if (px < -40 || px > VIRTUAL_WIDTH + 40) return;
 
-    // Outer chalk circle
-    ctx.strokeStyle = 'rgba(255, 243, 214, 0.72)';
-    ctx.lineWidth = 2;
+    // Powdery chalk circle around the gully pit
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.25)';
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.ellipse(px, GROUND_Y + 4, 24, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, GROUND_Y + 4, 26, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Recessed brick gali pit
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.78)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 2]);
+    ctx.beginPath();
+    ctx.ellipse(px, GROUND_Y + 4, 25, 9.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Packed earth mound & weathered brick collar around pit
+    ctx.fillStyle = '#9c6345';
+    ctx.beginPath();
+    ctx.ellipse(px, GROUND_Y + 3, 18, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Recessed brick gali pit with sunlit top-edge bricks & dark soil core
     ctx.fillStyle = '#2a1b2e';
-    ctx.fillRect(px - 12, GROUND_Y - 1, 24, 8);
-    ctx.fillStyle = '#b45436';
-    ctx.fillRect(px - 11, GROUND_Y, 22, 6);
+    ctx.fillRect(px - 14, GROUND_Y - 2, 28, 10);
+    ctx.fillStyle = '#c8603c';
+    ctx.fillRect(px - 13, GROUND_Y - 1, 26, 8);
+    // Brick joint ticks
+    ctx.fillStyle = '#6f2918';
+    ctx.fillRect(px - 6, GROUND_Y - 1, 1, 8);
+    ctx.fillRect(px + 5, GROUND_Y - 1, 1, 8);
+    // Sunlit inner brick lip
+    ctx.fillStyle = '#f5b971';
+    ctx.fillRect(px - 12, GROUND_Y - 1, 24, 1);
+    // Dug dark packed-dirt cavity
+    ctx.fillStyle = '#331d19';
+    ctx.fillRect(px - 9, GROUND_Y + 1, 18, 5);
     ctx.fillStyle = '#170d1b';
     ctx.fillRect(px - 8, GROUND_Y + 2, 16, 3);
+  }
+
+  private drawDustKicks(ctx: CanvasRenderingContext2D, camX: number): void {
+    if (this.dustKicks.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.dustKicks.length; i++) {
+      const d = this.dustKicks[i];
+      const sx = Math.round(d.x - camX);
+      if (sx < -30 || sx > VIRTUAL_WIDTH + 30) continue;
+      const t = clamp(d.age / d.life, 0, 1);
+      ctx.globalAlpha = (1 - t) * 0.52;
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      ctx.ellipse(sx, Math.round(d.y), d.rx, d.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawBatter(
@@ -661,23 +845,52 @@ export class GilliDandaRenderer {
 
     const handX = bx + 6;
     const handY = by - 26 + idleBob;
-    const tipX = handX + Math.cos(stickAngle) * 38;
-    const tipY = handY + Math.sin(stickAngle) * 38;
+    const tipX = handX + Math.cos(stickAngle) * 40;
+    const tipY = handY + Math.sin(stickAngle) * 40;
+    const midX = handX + Math.cos(stickAngle) * 14;
+    const midY = handY + Math.sin(stickAngle) * 14;
+    const nx = -Math.sin(stickAngle);
+    const ny = Math.cos(stickAngle);
 
-    // Stick outline + teak fill
+    // Heavy turned wooden Danda bat (outer ink silhouette + tapered barrel + wood grain highlight)
     ctx.strokeStyle = '#170d1b';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(handX, handY);
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    ctx.strokeStyle = '#e5a45c';
-    ctx.lineWidth = 3;
+    // Shaded underside of heavy wood barrel
+    ctx.strokeStyle = '#9c5627';
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
     ctx.moveTo(handX, handY);
     ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    // Sunlit mango-teak wood upper grain
+    ctx.strokeStyle = '#e8a85c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(handX + nx * 0.6, handY + ny * 0.6);
+    ctx.lineTo(tipX + nx * 0.6, tipY + ny * 0.6);
+    ctx.stroke();
+
+    // Warm cream grip tape & wood band near handle
+    ctx.strokeStyle = '#fff3d6';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(handX, handY);
+    ctx.lineTo(midX, midY);
+    ctx.stroke();
+
+    // Crimson ferrule band near heavy barrel tip
+    ctx.strokeStyle = '#d9483b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(handX + Math.cos(stickAngle) * 29, handY + Math.sin(stickAngle) * 29);
+    ctx.lineTo(handX + Math.cos(stickAngle) * 33, handY + Math.sin(stickAngle) * 33);
     ctx.stroke();
   }
 
@@ -794,40 +1007,69 @@ export class GilliDandaRenderer {
     );
     ctx.fill();
 
-    // Tapered wooden gilli peg (double-cone ends + red/gold band)
+    // Tapered chamfered wooden gilli peg (beveled double-cone ends + warm wood grain bands)
     ctx.save();
     ctx.translate(gx, gy);
     ctx.rotate(g.spinAngle);
 
-    // Dark pixel outline
+    // Dark ink outline
     ctx.fillStyle = '#170d1b';
     ctx.beginPath();
-    ctx.moveTo(-12, 0);
-    ctx.lineTo(-6, -4);
-    ctx.lineTo(6, -4);
-    ctx.lineTo(12, 0);
-    ctx.lineTo(6, 4);
-    ctx.lineTo(-6, 4);
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(-7, -4.5);
+    ctx.lineTo(7, -4.5);
+    ctx.lineTo(14, 0);
+    ctx.lineTo(7, 4.5);
+    ctx.lineTo(-7, 4.5);
     ctx.closePath();
     ctx.fill();
 
-    // Warm mango-wood body
+    // Shaded lower bevel body
+    ctx.fillStyle = '#b46932';
+    ctx.beginPath();
+    ctx.moveTo(-12, 0);
+    ctx.lineTo(-6, -3);
+    ctx.lineTo(6, -3);
+    ctx.lineTo(12, 0);
+    ctx.lineTo(6, 3.2);
+    ctx.lineTo(-6, 3.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Warm sunlit mango-wood upper chamfer & barrel
     ctx.fillStyle = '#f5b971';
     ctx.beginPath();
-    ctx.moveTo(-10, 0);
-    ctx.lineTo(-5, -2.5);
-    ctx.lineTo(5, -2.5);
-    ctx.lineTo(10, 0);
-    ctx.lineTo(5, 2.5);
-    ctx.lineTo(-5, 2.5);
+    ctx.moveTo(-11, -0.3);
+    ctx.lineTo(-6, -3);
+    ctx.lineTo(6, -3);
+    ctx.lineTo(11, -0.3);
+    ctx.lineTo(6, 1.2);
+    ctx.lineTo(-6, 1.2);
     ctx.closePath();
     ctx.fill();
 
-    // Crimson center stripe + bright highlight edge
+    // Tapered chamfer facets on both conical tips
+    ctx.fillStyle = '#ffe2a6';
+    ctx.beginPath();
+    ctx.moveTo(-11.5, 0);
+    ctx.lineTo(-6.5, -2.6);
+    ctx.lineTo(-6.5, -0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(11.5, 0);
+    ctx.lineTo(6.5, -2.6);
+    ctx.lineTo(6.5, -0.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Warm wood grain bands & hand-painted crimson center ring
+    ctx.fillStyle = '#9c5227';
+    ctx.fillRect(-5, 0, 10, 1);
     ctx.fillStyle = '#d9483b';
-    ctx.fillRect(-2, -2, 4, 5);
+    ctx.fillRect(-2, -3, 4, 6);
     ctx.fillStyle = '#fff3d6';
-    ctx.fillRect(-5, -2, 10, 1);
+    ctx.fillRect(-5, -2.6, 10, 1);
 
     ctx.restore();
   }
@@ -1114,5 +1356,6 @@ export class GilliDandaRenderer {
   public destroy(): void {
     this.trailPoints.length = 0;
     this.worldPopups.length = 0;
+    this.dustKicks.length = 0;
   }
 }

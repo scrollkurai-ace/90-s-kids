@@ -145,10 +145,25 @@ function createOffscreen(width: number, height: number): {
   return null;
 }
 
+interface MortarPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rx: number;
+  ry: number;
+  age: number;
+  life: number;
+  color: string;
+}
+
 export class LagoriRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly backdropCache = new Map<number, OffscreenSurface>();
+  private mortarPuffs: MortarPuff[] = [];
+  private prevTowerIntact = true;
+  private lastElapsedSec = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -166,6 +181,14 @@ export class LagoriRenderer {
     if (!ctx) return;
 
     const { state, aim, juice, shakeOffset, elapsedSec } = params;
+    const dt = this.lastElapsedSec > 0 ? clamp(elapsedSec - this.lastElapsedSec, 0, 0.08) : 0;
+    this.lastElapsedSec = elapsedSec;
+
+    if (this.prevTowerIntact && !state.towerIntact) {
+      this.spawnMortarDustExplosion();
+    }
+    this.prevTowerIntact = state.towerIntact;
+    this.updateMortarPuffs(dt);
 
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#2a1b2e';
@@ -186,8 +209,9 @@ export class LagoriRenderer {
       ctx.drawImage(backdrop, 0, 0);
     }
 
-    // 2. Center ring restack progress glow / halo
+    // 2. Center ring restack progress glow / halo & ground mortar dust puffs
     this.drawCenterRingProgress(ctx, state, elapsedSec);
+    this.drawMortarPuffs(ctx);
 
     // 3. Phase 1 Slingshot trajectory preview under entities
     if (state.phase === 'smash-aim' && aim && aim.isDragging && !aim.isCancelled) {
@@ -243,11 +267,64 @@ export class LagoriRenderer {
   }
 
   public destroy(): void {
+    this.mortarPuffs.length = 0;
     for (const surface of this.backdropCache.values()) {
       surface.width = 0;
       surface.height = 0;
     }
     this.backdropCache.clear();
+  }
+
+  private spawnMortarDustExplosion(): void {
+    const colors = ['#e5c9a8', '#c47c5a', '#fff3d6', '#a89274'];
+    for (let i = 0; i < 18; i++) {
+      const a = (Math.PI * 2 * i) / 18 + (i % 3) * 0.14;
+      const spd = 28 + (i % 5) * 14;
+      this.mortarPuffs.push({
+        x: TOWER_CENTER.x + Math.cos(a) * 6,
+        y: TOWER_CENTER.y + Math.sin(a) * 4,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd * 0.72,
+        rx: 5 + (i % 3) * 2,
+        ry: 3 + (i % 2) * 1.5,
+        age: 0,
+        life: 0.45 + (i % 4) * 0.12,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
+  private updateMortarPuffs(dt: number): void {
+    if (dt <= 0 || this.mortarPuffs.length === 0) return;
+    let w = 0;
+    for (let i = 0; i < this.mortarPuffs.length; i++) {
+      const p = this.mortarPuffs[i];
+      p.age += dt;
+      if (p.age >= p.life) continue;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.exp(-3.6 * dt);
+      p.vy *= Math.exp(-3.6 * dt);
+      p.rx += 14 * dt;
+      p.ry += 9 * dt;
+      this.mortarPuffs[w++] = p;
+    }
+    this.mortarPuffs.length = w;
+  }
+
+  private drawMortarPuffs(ctx: DrawCtx): void {
+    if (this.mortarPuffs.length === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.mortarPuffs.length; i++) {
+      const p = this.mortarPuffs[i];
+      const t = clamp(p.age / p.life, 0, 1);
+      ctx.globalAlpha = (1 - t) * 0.44;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.ellipse(Math.round(p.x), Math.round(p.y), p.rx, p.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private getBackdropSurface(themeIdx: number): OffscreenSurface | null {
@@ -277,35 +354,116 @@ export class LagoriRenderer {
     ctx.fillStyle = theme.groundBase;
     ctx.fillRect(10, 48, 340, 544);
 
-    // Dappled warm street patches
-    for (let i = 0; i < 40; i++) {
+    // Multi-tone packed red-earth / weathered stone patches
+    for (let i = 0; i < 52; i++) {
       const px = 14 + Math.floor(rng() * 320);
       const py = 54 + Math.floor(rng() * 524);
-      const pw = 10 + Math.floor(rng() * 24);
+      const pw = 10 + Math.floor(rng() * 26);
       const ph = 6 + Math.floor(rng() * 14);
-      ctx.fillStyle = i % 2 === 0 ? theme.groundMid : theme.groundDark;
-      ctx.globalAlpha = 0.26;
+      ctx.fillStyle =
+        i % 3 === 0 ? theme.groundMid : i % 3 === 1 ? theme.groundDark : theme.groundLight;
+      ctx.globalAlpha = i % 3 === 2 ? 0.14 : 0.25;
       ctx.fillRect(px, py, pw, ph);
     }
     ctx.globalAlpha = 1;
 
-    // Fine aggregate speckles
-    for (let i = 0; i < 640; i++) {
+    // Fine aggregate speckles & grit
+    for (let i = 0; i < 720; i++) {
       const px = 12 + Math.floor(rng() * 336);
       const py = 50 + Math.floor(rng() * 538);
-      const w = rng() > 0.85 ? 2 : 1;
+      const w = rng() > 0.84 ? 2 : 1;
       ctx.fillStyle =
         rng() > 0.52 ? theme.speckleA : rng() > 0.45 ? theme.speckleB : theme.groundLight;
-      ctx.globalAlpha = 0.24 + rng() * 0.34;
+      ctx.globalAlpha = 0.22 + rng() * 0.34;
       ctx.fillRect(px, py, w, 1);
     }
     ctx.globalAlpha = 1;
 
+    // Hairline earth fissures & subtle dusk lane cracks
+    ctx.strokeStyle = theme.groundDark;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 10; i++) {
+      const cx = 24 + Math.floor(rng() * 312);
+      const cy = 62 + Math.floor(rng() * 500);
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      let x = cx;
+      let y = cy;
+      for (let s = 0; s < 5; s++) {
+        x += Math.round((rng() - 0.4) * 14);
+        y += Math.round((rng() - 0.5) * 10);
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Warm dusk village lane props: scattered fallen neem leaves & tiny edge pebbles
+    for (let i = 0; i < 24; i++) {
+      const edgeSide = rng() < 0.72;
+      const lx = edgeSide
+        ? rng() < 0.5
+          ? 14 + Math.floor(rng() * 50)
+          : 294 + Math.floor(rng() * 50)
+        : 34 + Math.floor(rng() * 290);
+      const ly = 58 + Math.floor(rng() * 518);
+      const ang = rng() * Math.PI * 2;
+      const dry = rng() > 0.55;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.fillStyle = 'rgba(29, 17, 34, 0.25)';
+      ctx.fillRect(-3, 0, 7, 2);
+      ctx.fillStyle = dry ? '#b88b4a' : '#587842';
+      ctx.fillRect(-3, -1, 6, 2);
+      ctx.fillStyle = dry ? '#d6aa63' : '#739854';
+      ctx.fillRect(-2, -1, 3, 1);
+      ctx.restore();
+    }
+
+    // Subtle corner village stone/terracotta pot props hugging top compound edges
+    for (const corner of [
+      { x: 24, y: 62 },
+      { x: 334, y: 64 },
+    ]) {
+      ctx.fillStyle = 'rgba(29, 17, 34, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(corner.x + 2, corner.y + 3, 8, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2a1b2e';
+      ctx.beginPath();
+      ctx.arc(corner.x, corner.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c45b38';
+      ctx.beginPath();
+      ctx.arc(corner.x, corner.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#53733e';
+      ctx.fillRect(corner.x - 3, corner.y - 4, 6, 4);
+      ctx.fillStyle = '#84a85e';
+      ctx.fillRect(corner.x - 2, corner.y - 4, 3, 2);
+    }
+
+    // Warm diagonal dusk sunlight shafts from top-left
+    const shaft = ctx.createLinearGradient(10, 48, 220, 460);
+    shaft.addColorStop(0, 'rgba(255, 226, 166, 0.12)');
+    shaft.addColorStop(0.55, 'rgba(245, 185, 113, 0.04)');
+    shaft.addColorStop(1, 'rgba(245, 185, 113, 0)');
+    ctx.fillStyle = shaft;
+    ctx.beginPath();
+    ctx.moveTo(14, 48);
+    ctx.lineTo(136, 48);
+    ctx.lineTo(295, 592);
+    ctx.lineTo(150, 592);
+    ctx.closePath();
+    ctx.fill();
+
     // Golden-hour sunlight gradient from top-left to SE twilight
     const grad = ctx.createLinearGradient(10, 48, 350, 592);
-    grad.addColorStop(0, 'rgba(245, 185, 113, 0.16)');
+    grad.addColorStop(0, 'rgba(245, 185, 113, 0.17)');
     grad.addColorStop(0.5, 'rgba(245, 185, 113, 0.03)');
-    grad.addColorStop(1, 'rgba(42, 27, 46, 0.22)');
+    grad.addColorStop(1, 'rgba(32, 20, 38, 0.24)');
     ctx.fillStyle = grad;
     ctx.fillRect(10, 48, 340, 544);
   }
@@ -391,31 +549,61 @@ export class LagoriRenderer {
   }
 
   private paintChalkMarkings(ctx: DrawCtx, rng: () => number): void {
-    // Center chalk ring around the 7 stones
+    // Rich powdery chalk halo around the 7 stones
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 243, 214, 0.16)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.12)';
+    ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.arc(TOWER_CENTER.x, TOWER_CENTER.y, CENTER_RING_RADIUS, 0, Math.PI * 2);
     ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 243, 214, 0.20)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(TOWER_CENTER.x, TOWER_CENTER.y, CENTER_RING_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Organic jittered hand-drawn powdery chalk segments
+    const segs = 28;
+    for (let s = 0; s < segs; s++) {
+      const a0 = (Math.PI * 2 * s) / segs + (rng() - 0.5) * 0.05;
+      const a1 = a0 + ((Math.PI * 2) / segs) * (0.68 + rng() * 0.32);
+      const rOff = (rng() - 0.5) * 2.1;
+      ctx.strokeStyle = rng() > 0.25 ? 'rgba(255, 243, 214, 0.68)' : 'rgba(229, 212, 176, 0.52)';
+      ctx.lineWidth = 1.4 + rng() * 1.4;
+      ctx.beginPath();
+      ctx.arc(TOWER_CENTER.x, TOWER_CENTER.y, CENTER_RING_RADIUS + rOff, a0, a1);
+      ctx.stroke();
+    }
     ctx.restore();
 
-    const steps = 160;
+    const steps = 190;
     for (let i = 0; i < steps; i++) {
-      if (rng() < 0.06) continue;
+      if (rng() < 0.08) continue;
       const a = (Math.PI * 2 * i) / steps;
-      const r = CENTER_RING_RADIUS + (rng() - 0.5) * 1.6;
+      const r = CENTER_RING_RADIUS + (rng() - 0.5) * 2.6;
       const x = Math.round(TOWER_CENTER.x + Math.cos(a) * r);
       const y = Math.round(TOWER_CENTER.y + Math.sin(a) * r);
-      const sz = rng() > 0.65 ? 2 : 1;
+      const sz = rng() > 0.64 ? 2 : 1;
       ctx.fillStyle = rng() > 0.25 ? '#fff3d6' : '#e5d4b0';
+      ctx.globalAlpha = 0.55 + rng() * 0.42;
       ctx.fillRect(x, y, sz, sz);
+      if (rng() < 0.24) {
+        ctx.globalAlpha = 0.25;
+        ctx.fillRect(
+          x + Math.round((rng() - 0.5) * 6),
+          y + Math.round((rng() - 0.5) * 6),
+          1,
+          1,
+        );
+      }
     }
+    ctx.globalAlpha = 1;
 
     // Inner stacking pedestal cross
     const cx = Math.round(TOWER_CENTER.x);
     const cy = Math.round(TOWER_CENTER.y);
-    ctx.fillStyle = 'rgba(255, 243, 214, 0.42)';
+    ctx.fillStyle = 'rgba(255, 243, 214, 0.48)';
     ctx.fillRect(cx - 10, cy, 20, 1);
     ctx.fillRect(cx, cy - 10, 1, 20);
 
@@ -424,13 +612,15 @@ export class LagoriRenderer {
     const maxX = 270;
     const baseY = Math.round(THROWER_ORIGIN.y);
     ctx.fillStyle = 'rgba(255, 243, 214, 0.14)';
-    ctx.fillRect(minX, baseY - 1, maxX - minX, 3);
+    ctx.fillRect(minX - 2, baseY - 2, maxX - minX + 4, 5);
     for (let x = minX; x <= maxX; x += 2) {
-      if (rng() < 0.06) continue;
-      const jy = Math.round((rng() - 0.5) * 1.2);
+      if (rng() < 0.07) continue;
+      const jy = Math.round((rng() - 0.5) * 1.8);
       ctx.fillStyle = rng() > 0.25 ? '#fff3d6' : '#e6d6b5';
-      ctx.fillRect(x, baseY + jy, rng() > 0.55 ? 2 : 1, 1);
+      ctx.globalAlpha = 0.65 + rng() * 0.35;
+      ctx.fillRect(x, baseY + jy, rng() > 0.55 ? 2 : 1, rng() > 0.7 ? 2 : 1);
     }
+    ctx.globalAlpha = 1;
     ctx.fillStyle = '#f5b971';
     ctx.fillRect(THROWER_ORIGIN.x - 2, baseY - 4, 4, 8);
   }
@@ -691,6 +881,79 @@ export class LagoriRenderer {
     }
   }
 
+  private drawChippedTile(
+    ctx: DrawCtx,
+    cx: number,
+    cy: number,
+    stone: LagoriStone,
+    thickness: number,
+  ): void {
+    const hw = Math.round(stone.width * 0.5);
+    const hh = Math.round(stone.height * 0.5);
+    const chipTL = stone.index % 2 === 0 ? 3 : 2;
+    const chipTR = stone.index % 3 === 0 ? 3 : 2;
+    const chipBR = stone.index % 2 === 1 ? 3 : 2;
+    const chipBL = (stone.index + 1) % 3 === 0 ? 3 : 2;
+    const notchX = ((stone.index * 5) % Math.max(4, Math.floor(stone.width * 0.4))) - Math.floor(stone.width * 0.2);
+
+    const traceFace = (ox: number, oy: number, pad = 0) => {
+      const l = ox - hw - pad;
+      const r = ox + hw + pad;
+      const t = oy - hh - pad;
+      const b = oy + hh + pad;
+      ctx.beginPath();
+      ctx.moveTo(l + chipTL, t);
+      ctx.lineTo(ox + notchX - 1, t);
+      ctx.lineTo(ox + notchX + 1, t + 1);
+      ctx.lineTo(r - chipTR, t);
+      ctx.lineTo(r, t + chipTR);
+      ctx.lineTo(r, b - chipBR);
+      ctx.lineTo(r - chipBR, b);
+      ctx.lineTo(l + chipBL, b);
+      ctx.lineTo(l, b - chipBL);
+      ctx.lineTo(l, t + chipTL);
+      ctx.closePath();
+    };
+
+    // Crisp dark ink outline spanning tile + beveled lower skirt
+    ctx.fillStyle = '#1d1122';
+    traceFace(cx, cy + thickness, 1);
+    ctx.fill();
+    traceFace(cx, cy, 1);
+    ctx.fill();
+
+    // 2.5D beveled lower rim (hand-chipped terracotta / slate side)
+    ctx.fillStyle = stone.rimColor;
+    for (let layer = thickness; layer >= 1; layer--) {
+      traceFace(cx, cy + layer, 0);
+      ctx.fill();
+    }
+
+    // Flat top face
+    ctx.fillStyle = stone.color;
+    traceFace(cx, cy, 0);
+    ctx.fill();
+
+    // Warm sunset bevel highlight rim along top-left edge
+    ctx.strokeStyle = '#ffe2a6';
+    ctx.globalAlpha = 0.52;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - hw + chipTL, cy - hh + 0.5);
+    ctx.lineTo(cx + hw - chipTR, cy - hh + 0.5);
+    ctx.moveTo(cx - hw + 0.5, cy - hh + chipTL);
+    ctx.lineTo(cx - hw + 0.5, cy + hh - chipBL);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Subtle stone grain & weathered pit speckles
+    ctx.fillStyle = stone.rimColor;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(cx - Math.max(2, hw - 4), cy, 2, 1);
+    ctx.fillRect(cx + Math.max(1, Math.floor(hw * 0.25)), cy - 1, 2, 1);
+    ctx.globalAlpha = 1;
+  }
+
   private drawStoneStack(
     ctx: DrawCtx,
     stones: LagoriStone[],
@@ -700,36 +963,23 @@ export class LagoriRenderer {
     const cx = Math.round(TOWER_CENTER.x);
     const baseY = Math.round(TOWER_CENTER.y);
 
-    // Base shadow under stack
-    ctx.fillStyle = 'rgba(42, 27, 46, 0.42)';
+    // Rich sunset cast shadow under stack
+    ctx.fillStyle = 'rgba(29, 17, 34, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(cx + 3, baseY + 4, 17, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 5, baseY + 6, 20, 8, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(29, 17, 34, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(cx + 3, baseY + 4, 16, 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    const stackJitter = [-1, 1, 0, -1, 1, 0, 0];
     for (let i = 0; i < stones.length; i++) {
       const s = stones[i];
       const yOffset = Math.round(i * 4.8);
+      const sx = cx + (stackJitter[s.index] ?? 0);
       const sy = baseY - yOffset;
-      const hw = Math.round(s.width * 0.5);
-      const hh = Math.round(s.height * 0.5);
-
-      // Dark ink outline
-      ctx.fillStyle = '#1d1122';
-      ctx.fillRect(cx - hw - 1, sy - hh - 1, s.width + 2, s.height + 4);
-
-      // Shaded lower rim
-      ctx.fillStyle = s.rimColor;
-      ctx.fillRect(cx - hw, sy, s.width, hh + 2);
-
-      // Flat river-stone top face
-      ctx.fillStyle = s.color;
-      ctx.fillRect(cx - hw, sy - hh, s.width, s.height);
-
-      // Top-left sunlit highlight
-      ctx.fillStyle = '#fff3d6';
-      ctx.globalAlpha = 0.45;
-      ctx.fillRect(cx - hw + 2, sy - hh + 1, Math.max(3, s.width - 6), 1);
-      ctx.globalAlpha = 1;
+      this.drawChippedTile(ctx, sx, sy, s, 2.5);
     }
 
     // Subtle golden sparkle on top capstone when full 7-stack
@@ -765,9 +1015,9 @@ export class LagoriRenderer {
     }
 
     // Ground shadow
-    ctx.fillStyle = 'rgba(42, 27, 46, 0.36)';
+    ctx.fillStyle = 'rgba(29, 17, 34, 0.38)';
     ctx.beginPath();
-    ctx.ellipse(gx + 2, gy + 3, stone.width * 0.46, stone.height * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(gx + 2, gy + 3.5, stone.width * 0.48, stone.height * 0.44, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Stone body raised by z
@@ -777,18 +1027,65 @@ export class LagoriRenderer {
     if (stone.angle !== 0) {
       ctx.rotate(stone.angle);
     }
-    const hw = Math.round(stone.width * 0.5);
-    const hh = Math.round(stone.height * 0.5);
-    ctx.fillStyle = '#1d1122';
-    ctx.fillRect(-hw - 1, -hh - 1, stone.width + 2, stone.height + 3);
-    ctx.fillStyle = stone.rimColor;
-    ctx.fillRect(-hw, 0, stone.width, hh + 1);
-    ctx.fillStyle = stone.color;
-    ctx.fillRect(-hw, -hh, stone.width, stone.height);
-    ctx.fillStyle = '#fff3d6';
-    ctx.globalAlpha = 0.4;
-    ctx.fillRect(-hw + 2, -hh + 1, Math.max(3, stone.width - 6), 1);
+    this.drawChippedTile(ctx, 0, 0, stone, 2);
     ctx.restore();
+  }
+
+  private drawStitchedBall(
+    ctx: DrawCtx,
+    bx: number,
+    by: number,
+    r: number,
+    spin: number,
+    bodyColor: string,
+    shadeColor: string,
+  ): void {
+    // Ink outline
+    ctx.fillStyle = '#1d1122';
+    ctx.beginPath();
+    ctx.arc(bx, by, r + 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Main rubber/tennis sphere
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Shaded SE crescent
+    ctx.fillStyle = shadeColor;
+    ctx.beginPath();
+    ctx.arc(bx + 1, by + 1.5, Math.max(2, r - 1.5), 0.1, Math.PI - 0.1);
+    ctx.fill();
+
+    // Stitched cream rubber/tennis seam curve rotating cleanly with ball spin
+    ctx.save();
+    ctx.strokeStyle = '#fff3d6';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    const seamSteps = 6;
+    for (let i = 0; i <= seamSteps; i++) {
+      const t = (i / seamSteps) * 2 - 1;
+      const sx = bx + Math.cos(spin) * t * (r * 0.78) - Math.sin(spin) * Math.sin(t * 1.4) * (r * 0.38);
+      const sy = by + Math.sin(spin) * t * (r * 0.78) + Math.cos(spin) * Math.sin(t * 1.4) * (r * 0.38);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    // Fine stitch tick marks along seam
+    ctx.fillStyle = '#ffe2a6';
+    for (let i = 1; i < seamSteps; i += 2) {
+      const t = (i / seamSteps) * 2 - 1;
+      const sx = Math.round(bx + Math.cos(spin) * t * (r * 0.78) - Math.sin(spin) * Math.sin(t * 1.4) * (r * 0.38));
+      const sy = Math.round(by + Math.sin(spin) * t * (r * 0.78) + Math.cos(spin) * Math.sin(t * 1.4) * (r * 0.38));
+      ctx.fillRect(sx, sy, 1, 1);
+    }
+    ctx.restore();
+
+    // Warm sunlit top-left specular glint
+    ctx.fillStyle = '#fff8dc';
+    ctx.fillRect(bx - Math.round(r * 0.45), by - Math.round(r * 0.45), 2, 2);
   }
 
   private drawThrowBall(
@@ -802,7 +1099,7 @@ export class LagoriRenderer {
 
     // Shadow on ground
     const shadowScale = clamp(1 - ball.z / 90, 0.5, 1);
-    ctx.fillStyle = 'rgba(42, 27, 46, 0.38)';
+    ctx.fillStyle = 'rgba(29, 17, 34, 0.38)';
     ctx.beginPath();
     ctx.ellipse(
       gx + 2,
@@ -827,34 +1124,7 @@ export class LagoriRenderer {
     }
 
     const by = Math.round(ball.pos.y - ball.z);
-    const r = ball.radius;
-
-    // 16-bit rubber/sponge street ball (vibrant terracotta-orange + cream seam)
-    ctx.fillStyle = '#1d1122';
-    ctx.beginPath();
-    ctx.arc(gx, by, r + 1.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#e55934';
-    ctx.beginPath();
-    ctx.arc(gx, by, r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Lower shaded crescent
-    ctx.fillStyle = '#9c2d1e';
-    ctx.beginPath();
-    ctx.arc(gx + 1, by + 2, r - 2, 0.15, Math.PI - 0.15);
-    ctx.fill();
-
-    // Cream stripe & top-left glint
-    ctx.fillStyle = '#fff3d6';
-    ctx.fillRect(gx - 4, by - 4, 3, 2);
-    ctx.fillRect(
-      Math.round(gx + Math.cos(ball.spin) * 3 - 1),
-      Math.round(by + Math.sin(ball.spin) * 3 - 1),
-      2,
-      2,
-    );
+    this.drawStitchedBall(ctx, gx, by, ball.radius, ball.spin, '#e55934', '#9c2d1e');
   }
 
   private drawRunner(
@@ -924,17 +1194,9 @@ export class LagoriRenderer {
     ctx.fillRect(x - 3, y - 9, 2, 2);
     ctx.fillRect(x + 1, y - 9, 2, 2);
 
-    // Carried river stone held overhead!
+    // Carried beveled tile held overhead!
     if (heldStone) {
-      const sy = y - 20;
-      const hw = Math.round(heldStone.width * 0.5);
-      const hh = Math.round(heldStone.height * 0.5);
-      ctx.fillStyle = '#1d1122';
-      ctx.fillRect(x - hw - 1, sy - hh - 1, heldStone.width + 2, heldStone.height + 3);
-      ctx.fillStyle = heldStone.rimColor;
-      ctx.fillRect(x - hw, sy, heldStone.width, hh + 1);
-      ctx.fillStyle = heldStone.color;
-      ctx.fillRect(x - hw, sy - hh, heldStone.width, heldStone.height);
+      this.drawChippedTile(ctx, x, y - 20, heldStone, 2);
     }
   }
 
@@ -1007,23 +1269,13 @@ export class LagoriRenderer {
     const bx = Math.round(ball.pos.x);
     const by = Math.round(ball.pos.y);
 
-    ctx.fillStyle = 'rgba(42, 27, 46, 0.35)';
+    ctx.fillStyle = 'rgba(29, 17, 34, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(bx + 2, by + 5, ball.radius * 0.8, ball.radius * 0.45, 0, 0, Math.PI * 2);
+    ctx.ellipse(bx + 2, by + 5, ball.radius * 0.85, ball.radius * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#1d1122';
-    ctx.beginPath();
-    ctx.arc(bx, by, ball.radius + 1, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ff5a5f';
-    ctx.beginPath();
-    ctx.arc(bx, by, ball.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffe2a6';
-    ctx.fillRect(bx - 3, by - 3, 2, 2);
+    const spinAngle = Math.atan2(ball.vel.y, ball.vel.x);
+    this.drawStitchedBall(ctx, bx, by, ball.radius, spinAngle, '#ff5a5f', '#a82832');
   }
 
   private drawCanopyShadow(ctx: DrawCtx, elapsedSec: number): void {

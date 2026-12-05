@@ -42,23 +42,28 @@ export interface IGullyProtocolOverlay {
 }
 
 function renderIntroIllustrationSvg(): string {
-  return `<svg width="78" height="58" viewBox="0 0 78 58" aria-hidden="true" style="flex-shrink:0;">
-    <rect width="78" height="58" rx="4" fill="#18181b" stroke="#3f3f46" stroke-width="1.5"/>
-    <rect x="0" y="44" width="78" height="14" fill="#27272a"/>
-    <rect x="12" y="16" width="12" height="10" fill="#b45309"/>
-    <rect x="11" y="14" width="14" height="4" fill="#121214"/>
-    <rect x="11" y="18" width="14" height="3" fill="#ef4444"/>
-    <rect x="6" y="18" width="5" height="2" fill="#ef4444"/>
-    <rect x="10" y="26" width="15" height="10" fill="#facc15"/>
-    <rect x="10" y="30" width="15" height="3" fill="#ea580c"/>
-    <rect x="11" y="36" width="13" height="6" fill="#1e293b"/>
-    <rect x="22" y="25" width="16" height="4" fill="#f59e0b"/>
-    <rect x="49" y="18" width="20" height="18" fill="#27272a" stroke="#f87171" stroke-width="1.5"/>
-    <rect x="52" y="21" width="14" height="10" fill="#09090b"/>
-    <rect x="54" y="24" width="3" height="3" fill="#f87171"/>
-    <rect x="60" y="24" width="3" height="3" fill="#f87171"/>
-    <rect x="58" y="11" width="2" height="7" fill="#a1a1aa"/>
-    <rect x="56" y="8" width="6" height="4" fill="#facc15"/>
+  return `<svg width="82" height="60" viewBox="0 0 82 60" aria-hidden="true" style="flex-shrink:0;">
+    <rect width="82" height="60" rx="5" fill="#141216" stroke="#d97706" stroke-width="1.5"/>
+    <polygon points="0,34 18,22 36,34" fill="#7c2d12"/>
+    <rect x="3" y="34" width="30" height="12" fill="#431a16"/>
+    <circle cx="70" cy="14" r="14" fill="rgba(250,204,21,0.16)"/>
+    <circle cx="70" cy="14" r="2.5" fill="#fef08a"/>
+    <rect x="0" y="46" width="82" height="14" fill="#27272a"/>
+    <rect x="13" y="17" width="12" height="10" fill="#b45309"/>
+    <rect x="12" y="15" width="14" height="4" fill="#121214"/>
+    <rect x="12" y="19" width="14" height="3" fill="#ef4444"/>
+    <rect x="7" y="19" width="5" height="2" fill="#ef4444"/>
+    <rect x="11" y="27" width="15" height="10" fill="#facc15"/>
+    <rect x="11" y="31" width="15" height="3" fill="#ea580c"/>
+    <rect x="12" y="37" width="13" height="6" fill="#1e293b"/>
+    <rect x="23" y="26" width="17" height="4" fill="#d97706"/>
+    <rect x="36" y="26" width="3" height="4" fill="#ef4444"/>
+    <rect x="52" y="19" width="21" height="19" fill="#27272a" stroke="#f87171" stroke-width="1.5"/>
+    <rect x="55" y="22" width="15" height="10" fill="#09090b"/>
+    <rect x="57" y="25" width="3" height="3" fill="#f87171"/>
+    <rect x="63" y="25" width="3" height="3" fill="#f87171"/>
+    <rect x="61" y="12" width="2" height="7" fill="#a1a1aa"/>
+    <rect x="59" y="9" width="6" height="4" fill="#facc15"/>
   </svg>`;
 }
 

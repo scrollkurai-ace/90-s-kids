@@ -527,7 +527,8 @@ export class BambaramGame implements MountedGameSession {
     for (const ev of events) {
       if (ev.type === 'nail-bash') {
         this.audio.playMetalClash(0.95);
-        this.juice.spawnSparkBurst(ev.pos, '#56f2ff', 16);
+        this.juice.spawnSparkBurst(ev.pos, '#56f2ff', 20);
+        this.juice.spawnSparkBurst(ev.pos, '#fff9df', 10);
         this.juice.triggerShake(3.8, ev.dir);
         this.juice.spawnPopup(ev.pos, 'NAIL BASH!', '#56f2ff');
       } else if (ev.type === 'clash') {
@@ -535,8 +536,11 @@ export class BambaramGame implements MountedGameSession {
         this.juice.spawnSparkBurst(
           ev.pos,
           ev.isPlayerInvolved ? '#ffd966' : '#f5b971',
-          ev.intensity > 0.7 ? 14 : 9,
+          ev.intensity > 0.7 ? 18 : 11,
         );
+        if (ev.intensity > 0.6) {
+          this.juice.spawnSparkBurst(ev.pos, '#ffffff', 8);
+        }
         if (ev.isPlayerInvolved) {
           if (ev.intensity >= 0.45) {
             this.juice.triggerHitStop(32);

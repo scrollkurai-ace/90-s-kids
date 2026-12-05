@@ -1,6 +1,7 @@
 import { analytics as defaultAnalytics, type AnalyticsRingBuffer } from '../../engine/analytics';
 import { leaderboard, type LeaderboardEntry } from '../../engine/leaderboard';
 import type { IAudioEngine, IStorageService } from '../../engine/types';
+import { ensureTactileOverlayStyles } from '../../ui/HudOverlay';
 import { buildGilliShareText } from './rules';
 import type { GilliDandaState, GilliHudSnapshot } from './types';
 
@@ -64,6 +65,7 @@ export class GilliDandaOverlay implements IGilliDandaOverlay {
     this.audio = audio;
     this.storage = storage;
     this.analyticsBuf = analyticsBuf;
+    ensureTactileOverlayStyles();
 
     this.hudRoot = document.createElement('div');
     this.hudRoot.className = 'goli-hud';
@@ -221,7 +223,7 @@ export class GilliDandaOverlay implements IGilliDandaOverlay {
       <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Gilli Danda Result">
         <div class="modal-header">
           <span class="modal-title">GILLI DANDA RESULT</span>
-          <span style="font-size:10px;font-weight:900;color:var(--amber);">3 TRIES</span>
+          <span style="font-size:10px;font-weight:900;color:#facc15;letter-spacing:0.06em;">3 TRIES</span>
         </div>
         <div class="modal-body">
           <div class="postmatch-banner ${isWin ? 'postmatch-banner--win' : 'postmatch-banner--lose'}">
