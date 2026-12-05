@@ -178,6 +178,7 @@ export interface SaveData {
   coins: number;
   muted: boolean;
   tutorialSeen: boolean;
+  introStorySeen: boolean;
   nickname: string;
   bestEndlessStreak: number;
   votedGames: string[];
@@ -243,6 +244,7 @@ export interface IStorageService {
   recordDailyCompletion(dateKey: string, result: DailyCompletionEntry): SaveData;
   setMuted(muted: boolean): SaveData;
   markTutorialSeen(): SaveData;
+  markIntroStorySeen(): SaveData;
   recordEndlessStreak(streak: number): SaveData;
   recordGameVote(gameId: string): SaveData;
   setNickname(nickname: string): SaveData;

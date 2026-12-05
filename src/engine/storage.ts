@@ -40,6 +40,7 @@ function createDefaultSaveData(): SaveData {
     coins: 60,
     muted: false,
     tutorialSeen: false,
+    introStorySeen: false,
     nickname: 'GULLY KID',
     bestEndlessStreak: 0,
     votedGames: [],
@@ -91,6 +92,7 @@ function cloneSaveData(data: SaveData): SaveData {
     coins: data.coins,
     muted: data.muted,
     tutorialSeen: data.tutorialSeen,
+    introStorySeen: data.introStorySeen,
     nickname: data.nickname,
     bestEndlessStreak: data.bestEndlessStreak,
     votedGames: [...data.votedGames],
@@ -218,6 +220,7 @@ function normalizeSaveData(raw: unknown): SaveData {
     coins,
     muted: Boolean(obj.muted),
     tutorialSeen: Boolean(obj.tutorialSeen),
+    introStorySeen: Boolean(obj.introStorySeen),
     nickname,
     bestEndlessStreak,
     votedGames,
@@ -578,6 +581,13 @@ export class StorageService implements IStorageService {
       data.seenGameHints.push(cleanId);
       this.save(data);
     }
+    return data;
+  }
+
+  markIntroStorySeen(): SaveData {
+    const data = this.load();
+    data.introStorySeen = true;
+    this.save(data);
     return data;
   }
 }
