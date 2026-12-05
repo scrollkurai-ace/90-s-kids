@@ -1326,11 +1326,24 @@ describe('Phase 2.5 Workbench SaveData migration, MRU/favorites/hints & analytic
     expect(migrated.recentGames).toEqual([]);
     expect(migrated.favoriteGames).toEqual([]);
     expect(migrated.seenGameHints).toEqual([]);
+    expect(migrated.protocolBestTimeMs).toBeNull();
+    expect(migrated.protocolBestScore).toBe(0);
+    expect(migrated.protocolCleared).toBe(false);
 
     // Corrupt / duplicate / oversized arrays normalize cleanly on load
     const noisyJson = JSON.stringify({
       version: 1,
-      recentGames: [' goli ', 'lagori', 'goli', '', 42, 'gilli-danda', 'bambaram', 'extra-ignored'],
+      recentGames: [
+        ' goli ',
+        'lagori',
+        'goli',
+        '',
+        42,
+        'gilli-danda',
+        'bambaram',
+        'gully-protocol',
+        'extra-ignored',
+      ],
       favoriteGames: ['bambaram', 'bambaram', '  ', 'goli'],
       seenGameHints: ['lagori', null, 'lagori', 'gilli-danda'],
     });
@@ -1339,12 +1352,18 @@ describe('Phase 2.5 Workbench SaveData migration, MRU/favorites/hints & analytic
       setItem: () => {},
     });
     const normalized = noisyStore.load();
-    expect(normalized.recentGames).toEqual(['goli', 'lagori', 'gilli-danda', 'bambaram']);
+    expect(normalized.recentGames).toEqual([
+      'goli',
+      'lagori',
+      'gilli-danda',
+      'bambaram',
+      'gully-protocol',
+    ]);
     expect(normalized.favoriteGames).toEqual(['bambaram', 'goli']);
     expect(normalized.seenGameHints).toEqual(['lagori', 'gilli-danda']);
   });
 
-  it('persists ordered MRU recentGames (max 4), favoriteGames toggle, and seenGameHints independently across reloads', () => {
+  it('persists ordered MRU recentGames (max 5), favoriteGames toggle, protocolBestTimeMs, and seenGameHints independently across reloads', () => {
     const backing = new Map<string, string>();
     const backend = {
       getItem: (k: string) => backing.get(k) ?? null,
@@ -1362,16 +1381,53 @@ describe('Phase 2.5 Workbench SaveData migration, MRU/favorites/hints & analytic
     store.recordRecentGame('lagori');
     store.recordRecentGame('gilli-danda');
     store.recordRecentGame('bambaram');
-    expect(store.load().recentGames).toEqual(['bambaram', 'gilli-danda', 'lagori', 'goli']);
+    store.recordRecentGame('gully-protocol');
+    expect(store.load().recentGames).toEqual([
+      'gully-protocol',
+      'bambaram',
+      'gilli-danda',
+      'lagori',
+      'goli',
+    ]);
 
     // Re-launching lagori moves it to the front without duplicating
     const moved = store.recordRecentGame('lagori');
-    expect(moved.recentGames).toEqual(['lagori', 'bambaram', 'gilli-danda', 'goli']);
+    expect(moved.recentGames).toEqual([
+      'lagori',
+      'gully-protocol',
+      'bambaram',
+      'gilli-danda',
+      'goli',
+    ]);
 
-    // Recording a 5th game caps MRU length at 4 and drops the oldest ('goli')
+    // Recording a 6th game caps MRU length at 5 and drops the oldest ('goli')
     const capped = store.recordRecentGame('carrom-preview');
-    expect(capped.recentGames).toEqual(['carrom-preview', 'lagori', 'bambaram', 'gilli-danda']);
-    expect(capped.recentGames).toHaveLength(4);
+    expect(capped.recentGames).toEqual([
+      'carrom-preview',
+      'lagori',
+      'gully-protocol',
+      'bambaram',
+      'gilli-danda',
+    ]);
+    expect(capped.recentGames).toHaveLength(5);
+
+    // recordProtocolRun updates best score cleanly and records fastest clear time + coins
+    store.recordProtocolRun(48_000, 420, false, 0);
+    expect(store.load().protocolCleared).toBe(false);
+    expect(store.load().protocolBestTimeMs).toBeNull();
+    expect(store.load().protocolBestScore).toBe(420);
+
+    store.recordProtocolRun(82_500, 1250, true, 150);
+    expect(store.load().protocolCleared).toBe(true);
+    expect(store.load().protocolBestTimeMs).toBe(82_500);
+    expect(store.load().coins).toBe(210);
+
+    store.recordProtocolRun(95_000, 900, true, 0);
+    expect(store.load().protocolBestTimeMs).toBe(82_500);
+
+    store.recordProtocolRun(68_200, 1550, true, 0);
+    expect(store.load().protocolBestTimeMs).toBe(68_200);
+    expect(store.load().protocolBestScore).toBe(1550);
 
     // Favorite toggle adds, appends, removes, and persists
     expect(store.toggleFavoriteGame('')).toMatchObject({ favorited: false });
@@ -1394,9 +1450,17 @@ describe('Phase 2.5 Workbench SaveData migration, MRU/favorites/hints & analytic
     store.markGameHintSeen('bambaram');
 
     const reloaded = new StorageService('workbench_save', backend).load();
-    expect(reloaded.recentGames).toEqual(['carrom-preview', 'lagori', 'bambaram', 'gilli-danda']);
+    expect(reloaded.recentGames).toEqual([
+      'carrom-preview',
+      'lagori',
+      'gully-protocol',
+      'bambaram',
+      'gilli-danda',
+    ]);
     expect(reloaded.favoriteGames).toEqual(['bambaram']);
     expect(reloaded.seenGameHints).toEqual(['lagori', 'bambaram']);
+    expect(reloaded.protocolBestTimeMs).toBe(68_200);
+    expect(reloaded.protocolCleared).toBe(true);
     expect(reloaded.tutorialSeen).toBe(false);
   });
 
