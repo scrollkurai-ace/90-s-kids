@@ -1,8 +1,13 @@
 /**
- * Procedural "6:15 PM Twilight Gully" backdrop for the GULLY LEGENDS Home Workbench.
- * Renders a fixed zero-dependency SVG neighborhood silhouette, chalk-on-asphalt watermark,
- * sodium-vapor streetlamp light cone, and drifting firefly/dust particles with pause/resume.
+ * Living 1990s Village Street Backdrop for the GULLY LEGENDS Home Workbench.
+ * Layers the bespoke golden-hour village street artwork (`village-street-bg.webp`, with
+ * immediate painterly SVG fallback), subtle mouse + scroll depth parallax, a radial
+ * dark-charcoal legibility vignette, and a live ambient Canvas with flickering tungsten
+ * porch/streetlamp halos, swaying neem-leaf shadows, golden play-area dust motes, and
+ * dusk fireflies (`prefers-reduced-motion` aware + pause/resume lifecycle).
  */
+
+import { renderVillageSceneFallbackSvg, VILLAGE_ARTWORK_PATHS } from './villageArtwork';
 
 export interface BackdropMoodConfig {
   id: string;
@@ -10,51 +15,281 @@ export interface BackdropMoodConfig {
   lampIntensity: number;
 }
 
-const DEFAULT_MOODS: Record<string, { duskHue: string; lampIntensity: number }> = {
-  '4:15': { duskHue: 'rgba(245, 158, 11, 0.14)', lampIntensity: 0.72 },
-  '4:30': { duskHue: 'rgba(245, 158, 11, 0.16)', lampIntensity: 0.72 },
-  '4:45': { duskHue: 'rgba(234, 88, 12, 0.13)', lampIntensity: 0.85 },
-  '5:15': { duskHue: 'rgba(217, 119, 6, 0.15)', lampIntensity: 0.96 },
-  '5:30': { duskHue: 'rgba(251, 146, 60, 0.20)', lampIntensity: 0.98 },
-  '5:45': { duskHue: 'rgba(250, 204, 21, 0.17)', lampIntensity: 1.15 },
-  '6:15': { duskHue: 'rgba(250, 204, 21, 0.14)', lampIntensity: 1.24 },
+interface MoodPreset {
+  duskHue: string;
+  lampIntensity: number;
+  sunWarmth: number;
+  fireflyBoost: number;
+}
+
+const DEFAULT_MOODS: Record<string, MoodPreset> = {
+  '4:05': {
+    duskHue: 'rgba(245, 158, 11, 0.16)',
+    lampIntensity: 0.7,
+    sunWarmth: 1.15,
+    fireflyBoost: 0.65,
+  },
+  '4:15': {
+    duskHue: 'rgba(245, 158, 11, 0.14)',
+    lampIntensity: 0.72,
+    sunWarmth: 1.12,
+    fireflyBoost: 0.7,
+  },
+  '4:30': {
+    duskHue: 'rgba(245, 158, 11, 0.16)',
+    lampIntensity: 0.76,
+    sunWarmth: 1.1,
+    fireflyBoost: 0.75,
+  },
+  '4:45': {
+    duskHue: 'rgba(234, 88, 12, 0.15)',
+    lampIntensity: 0.86,
+    sunWarmth: 1.05,
+    fireflyBoost: 0.82,
+  },
+  '5:15': {
+    duskHue: 'rgba(217, 119, 6, 0.16)',
+    lampIntensity: 0.96,
+    sunWarmth: 1.02,
+    fireflyBoost: 0.9,
+  },
+  '5:30': {
+    duskHue: 'rgba(251, 146, 60, 0.20)',
+    lampIntensity: 1.0,
+    sunWarmth: 1.0,
+    fireflyBoost: 0.95,
+  },
+  '5:45': {
+    duskHue: 'rgba(250, 204, 21, 0.17)',
+    lampIntensity: 1.15,
+    sunWarmth: 0.88,
+    fireflyBoost: 1.05,
+  },
+  '6:15': {
+    duskHue: 'rgba(250, 204, 21, 0.14)',
+    lampIntensity: 1.24,
+    sunWarmth: 0.78,
+    fireflyBoost: 1.15,
+  },
 };
 
-interface FireflyParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
+const BACKDROP_STYLE_ID = 'nostalgia-backdrop-styles';
+const SCENE_BLEED_PX = 26;
+const DEFAULT_IMG_ASPECT = 16 / 9;
+
+interface AmbientParticle {
+  kind: 'mote' | 'firefly';
+  u: number;
+  v: number;
+  vu: number;
+  vv: number;
   radius: number;
   alpha: number;
   phase: number;
   speed: number;
-  warmTint: boolean;
+  warmGold: boolean;
+}
+
+interface NeemLeafCluster {
+  u: number;
+  v: number;
+  scale: number;
+  baseAngle: number;
+  phase: number;
+  isGroundShadow: boolean;
+}
+
+const NEEM_CLUSTERS: readonly NeemLeafCluster[] = [
+  { u: 0.08, v: 0.07, scale: 1.1, baseAngle: 0.35, phase: 0.2, isGroundShadow: false },
+  { u: 0.16, v: 0.13, scale: 0.95, baseAngle: 0.52, phase: 1.4, isGroundShadow: false },
+  { u: 0.25, v: 0.08, scale: 0.85, baseAngle: 0.28, phase: 2.5, isGroundShadow: false },
+  { u: 0.33, v: 0.14, scale: 0.72, baseAngle: 0.68, phase: 3.7, isGroundShadow: false },
+  { u: 0.91, v: 0.11, scale: 0.9, baseAngle: -0.42, phase: 4.3, isGroundShadow: false },
+  { u: 0.14, v: 0.66, scale: 1.05, baseAngle: -0.25, phase: 0.9, isGroundShadow: true },
+  { u: 0.23, v: 0.79, scale: 0.9, baseAngle: -0.18, phase: 2.8, isGroundShadow: true },
+];
+
+const BACKDROP_SCOPED_CSS = `
+.nostalgia-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: #121214;
+  --dusk-hue: rgba(250, 204, 21, 0.14);
+  --lamp-intensity: 1.24;
+}
+
+.nostalgia-scene-layer {
+  position: absolute;
+  inset: -${SCENE_BLEED_PX}px;
+  will-change: transform;
+  transform: translate3d(0px, 0px, 0);
+}
+
+.nostalgia-village-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transition: opacity 320ms ease;
+}
+
+.nostalgia-village-fallback-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.nostalgia-village-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 52%;
+  filter: saturate(1.06) contrast(1.04) brightness(0.92);
+  transition: filter 420ms ease, opacity 320ms ease;
+}
+
+.nostalgia-backdrop[data-mood='4:05'] .nostalgia-village-img,
+.nostalgia-backdrop[data-mood='4:15'] .nostalgia-village-img,
+.nostalgia-backdrop[data-mood='4:30'] .nostalgia-village-img {
+  filter: saturate(1.1) contrast(1.03) brightness(0.98);
+}
+
+.nostalgia-backdrop[data-mood='5:15'] .nostalgia-village-img,
+.nostalgia-backdrop[data-mood='5:30'] .nostalgia-village-img {
+  filter: saturate(1.12) contrast(1.05) brightness(0.93);
+}
+
+.nostalgia-backdrop[data-mood='6:15'] .nostalgia-village-img {
+  filter: saturate(1.04) contrast(1.06) brightness(0.88);
+}
+
+.nostalgia-dusk-wash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 86% 62% at 62% 24%,
+    var(--dusk-hue),
+    transparent 74%
+  );
+  transition: background 420ms ease, opacity 420ms ease;
+}
+
+.nostalgia-lamp-cone {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 56% 26%,
+    rgba(250, 204, 21, 0.16) 0%,
+    rgba(234, 88, 12, 0.06) 30%,
+    transparent 60%
+  );
+  transform: none;
+  transform-origin: 56% 26%;
+  opacity: clamp(0.35, calc(var(--lamp-intensity, 1) * 0.72), 1);
+  transition: opacity 420ms ease;
+}
+
+.nostalgia-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 74% 70% at 50% 48%,
+    rgba(14, 12, 16, 0.58) 0%,
+    rgba(16, 14, 18, 0.72) 55%,
+    rgba(18, 18, 20, 0.84) 100%
+  );
+}
+
+.nostalgia-particles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nostalgia-scene-layer {
+    transform: translate3d(0px, 0px, 0) !important;
+  }
+}
+`;
+
+function clampVal(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+function ensureBackdropStyles(): void {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById(BACKDROP_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = BACKDROP_STYLE_ID;
+  style.textContent = BACKDROP_SCOPED_CSS;
+  document.head.appendChild(style);
 }
 
 export class NostalgiaBackdrop {
   private readonly host: HTMLElement;
   private readonly root: HTMLDivElement;
+  private readonly sceneLayer: HTMLDivElement;
+  private readonly fallbackLayer: HTMLDivElement;
+  private readonly villageImg: HTMLImageElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly reducedMotionQuery: MediaQueryList | null;
-  private readonly particles: FireflyParticle[] = [];
+  private readonly particles: AmbientParticle[] = [];
 
   private rafId = 0;
   private paused = false;
   private destroyed = false;
   private width = 1280;
   private height = 800;
+  private imgAspect = DEFAULT_IMG_ASPECT;
   private lastTimestamp = 0;
+
+  private targetMouseNormX = 0;
+  private targetMouseNormY = 0;
+  private targetScrollOffsetY = 0;
+  private currentParallaxX = 0;
+  private currentParallaxY = 0;
+
+  private lampIntensity = DEFAULT_MOODS['6:15'].lampIntensity;
+  private sunWarmth = DEFAULT_MOODS['6:15'].sunWarmth;
+  private fireflyBoost = DEFAULT_MOODS['6:15'].fireflyBoost;
 
   private readonly onResize = (): void => {
     this.resizeCanvas();
+    if (this.prefersReducedMotion() || this.paused) {
+      this.drawAmbientStatic();
+    }
+  };
+
+  private readonly onMouseMove = (e: MouseEvent): void => {
+    if (this.paused || this.destroyed || this.prefersReducedMotion()) return;
+    const w = Math.max(1, this.width);
+    const h = Math.max(1, this.height);
+    this.targetMouseNormX = clampVal((e.clientX / w - 0.5) * 2, -1, 1);
+    this.targetMouseNormY = clampVal((e.clientY / h - 0.5) * 2, -1, 1);
+  };
+
+  private readonly onScroll = (): void => {
+    if (this.paused || this.destroyed || this.prefersReducedMotion()) return;
+    const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    this.targetScrollOffsetY = -clampVal(scrollY * 0.02, 0, 14);
   };
 
   private readonly onMotionChange = (): void => {
     if (this.prefersReducedMotion()) {
       this.stopLoop();
-      this.drawParticlesStatic();
+      this.resetParallax();
+      this.drawAmbientStatic();
     } else if (!this.paused && !this.destroyed) {
       this.startLoop();
     }
@@ -62,6 +297,8 @@ export class NostalgiaBackdrop {
 
   constructor(host: HTMLElement) {
     this.host = host;
+    ensureBackdropStyles();
+
     this.reducedMotionQuery =
       typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -76,28 +313,77 @@ export class NostalgiaBackdrop {
     this.root.style.setProperty('--dusk-hue', DEFAULT_MOODS['6:15'].duskHue);
     this.root.style.setProperty('--lamp-intensity', String(DEFAULT_MOODS['6:15'].lampIntensity));
 
-    this.root.innerHTML = this.renderBackdropMarkup();
+    this.sceneLayer = document.createElement('div');
+    this.sceneLayer.className = 'nostalgia-scene-layer';
+
+    this.fallbackLayer = document.createElement('div');
+    this.fallbackLayer.className = 'nostalgia-village-fallback';
+    this.fallbackLayer.innerHTML = renderVillageSceneFallbackSvg('nostalgia-village-fallback-svg');
+
+    this.villageImg = document.createElement('img');
+    this.villageImg.className = 'nostalgia-village-img';
+    this.villageImg.src = VILLAGE_ARTWORK_PATHS.villageBg;
+    this.villageImg.alt = '';
+    this.villageImg.loading = 'eager';
+    this.villageImg.decoding = 'async';
+
+    this.villageImg.addEventListener('load', () => {
+      if (this.destroyed) return;
+      if (this.villageImg.naturalWidth > 0 && this.villageImg.naturalHeight > 0) {
+        this.imgAspect = this.villageImg.naturalWidth / this.villageImg.naturalHeight;
+      }
+      this.fallbackLayer.style.opacity = '0';
+      if (this.prefersReducedMotion() || this.paused) {
+        this.drawAmbientStatic();
+      }
+    });
+
+    this.villageImg.addEventListener('error', () => {
+      if (this.destroyed) return;
+      this.villageImg.style.display = 'none';
+      this.fallbackLayer.style.opacity = '1';
+      this.root.setAttribute('data-fallback', 'true');
+    });
+
+    if (this.villageImg.complete && this.villageImg.naturalWidth > 0) {
+      this.imgAspect = this.villageImg.naturalWidth / this.villageImg.naturalHeight;
+      this.fallbackLayer.style.opacity = '0';
+    }
+
+    this.sceneLayer.append(this.fallbackLayer, this.villageImg);
+
+    const duskWash = document.createElement('div');
+    duskWash.className = 'nostalgia-dusk-wash';
+
+    const lampCone = document.createElement('div');
+    lampCone.className = 'nostalgia-lamp-cone';
+
+    const vignette = document.createElement('div');
+    vignette.className = 'nostalgia-vignette';
 
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'nostalgia-particles';
     this.canvas.setAttribute('aria-hidden', 'true');
-    this.root.appendChild(this.canvas);
+
+    this.root.append(this.sceneLayer, duskWash, lampCone, vignette, this.canvas);
 
     this.ctx = this.canvas.getContext('2d');
     this.host.prepend(this.root);
 
     this.resizeCanvas();
-    this.seedParticles(28);
+    this.seedAmbientParticles();
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', this.onResize);
+      window.addEventListener('resize', this.onResize, { passive: true });
+      window.addEventListener('mousemove', this.onMouseMove, { passive: true });
+      window.addEventListener('scroll', this.onScroll, { passive: true });
     }
     if (this.reducedMotionQuery && typeof this.reducedMotionQuery.addEventListener === 'function') {
       this.reducedMotionQuery.addEventListener('change', this.onMotionChange);
     }
 
     if (this.prefersReducedMotion()) {
-      this.drawParticlesStatic();
+      this.drawAmbientStatic();
     } else {
       this.startLoop();
     }
@@ -108,9 +394,18 @@ export class NostalgiaBackdrop {
     const preset = DEFAULT_MOODS[moodId] ?? DEFAULT_MOODS['6:15'];
     const duskHue = override?.duskHue ?? preset.duskHue;
     const lampIntensity = override?.lampIntensity ?? preset.lampIntensity;
+
+    this.lampIntensity = lampIntensity;
+    this.sunWarmth = preset.sunWarmth;
+    this.fireflyBoost = preset.fireflyBoost;
+
     this.root.setAttribute('data-mood', moodId);
     this.root.style.setProperty('--dusk-hue', duskHue);
     this.root.style.setProperty('--lamp-intensity', String(lampIntensity));
+
+    if (this.prefersReducedMotion() || this.paused) {
+      this.drawAmbientStatic();
+    }
   }
 
   pause(): void {
@@ -118,6 +413,7 @@ export class NostalgiaBackdrop {
     this.paused = true;
     this.root.setAttribute('data-paused', 'true');
     this.stopLoop();
+    this.resetParallax();
   }
 
   resume(): void {
@@ -125,7 +421,7 @@ export class NostalgiaBackdrop {
     this.paused = false;
     this.root.setAttribute('data-paused', 'false');
     if (this.prefersReducedMotion()) {
-      this.drawParticlesStatic();
+      this.drawAmbientStatic();
     } else {
       this.startLoop();
     }
@@ -141,15 +437,30 @@ export class NostalgiaBackdrop {
     this.stopLoop();
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.onResize);
+      window.removeEventListener('mousemove', this.onMouseMove);
+      window.removeEventListener('scroll', this.onScroll);
     }
     if (this.reducedMotionQuery && typeof this.reducedMotionQuery.removeEventListener === 'function') {
       this.reducedMotionQuery.removeEventListener('change', this.onMotionChange);
     }
     this.root.remove();
+
+    if (typeof document !== 'undefined' && !document.querySelector('.nostalgia-backdrop')) {
+      document.getElementById(BACKDROP_STYLE_ID)?.remove();
+    }
   }
 
   private prefersReducedMotion(): boolean {
     return Boolean(this.reducedMotionQuery?.matches);
+  }
+
+  private resetParallax(): void {
+    this.targetMouseNormX = 0;
+    this.targetMouseNormY = 0;
+    this.targetScrollOffsetY = 0;
+    this.currentParallaxX = 0;
+    this.currentParallaxY = 0;
+    this.sceneLayer.style.transform = 'translate3d(0px, 0px, 0)';
   }
 
   private resizeCanvas(): void {
@@ -168,27 +479,77 @@ export class NostalgiaBackdrop {
     }
   }
 
-  private seedParticles(count: number): void {
+  /**
+   * Projects normalized village artwork coordinates `(u, v)` onto the viewport canvas
+   * accounting for `.nostalgia-scene-layer` bleed, `object-fit: cover` (`50% 52%`), and parallax.
+   */
+  private projectScenePoint(u: number, v: number): { x: number; y: number; scale: number } {
+    const boxW = this.width + SCENE_BLEED_PX * 2;
+    const boxH = this.height + SCENE_BLEED_PX * 2;
+    const boxAspect = boxW / boxH;
+
+    let drawnW: number;
+    let drawnH: number;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    if (boxAspect > this.imgAspect) {
+      drawnW = boxW;
+      drawnH = boxW / this.imgAspect;
+      offsetY = (boxH - drawnH) * 0.52;
+    } else {
+      drawnH = boxH;
+      drawnW = boxH * this.imgAspect;
+      offsetX = (boxW - drawnW) * 0.5;
+    }
+
+    const x = -SCENE_BLEED_PX + this.currentParallaxX + offsetX + u * drawnW;
+    const y = -SCENE_BLEED_PX + this.currentParallaxY + offsetY + v * drawnH;
+    const scale = Math.min(1.4, Math.max(0.65, drawnH / 900));
+    return { x, y, scale };
+  }
+
+  private seedAmbientParticles(): void {
     this.particles.length = 0;
-    for (let i = 0; i < count; i++) {
-      // Cluster ~60% near upper-right streetlamp cone and drift gently across gully
-      const nearLamp = i % 5 !== 0;
-      const anchorX = nearLamp
-        ? this.width * (0.58 + Math.random() * 0.36)
-        : this.width * Math.random();
-      const anchorY = nearLamp
-        ? this.height * (0.08 + Math.random() * 0.56)
-        : this.height * Math.random();
+
+    // 22 rising sunlit golden dust motes concentrated in the kids' lower play lane
+    for (let i = 0; i < 22; i++) {
       this.particles.push({
-        x: anchorX,
-        y: anchorY,
-        vx: (Math.random() - 0.5) * 8,
-        vy: -2.5 - Math.random() * 6,
-        radius: 1.1 + Math.random() * 1.9,
-        alpha: 0.24 + Math.random() * 0.44,
+        kind: 'mote',
+        u: 0.34 + Math.random() * 0.46,
+        v: 0.58 + Math.random() * 0.34,
+        vu: (Math.random() - 0.5) * 0.008,
+        vv: -0.007 - Math.random() * 0.011,
+        radius: 0.9 + Math.random() * 1.4,
+        alpha: 0.16 + Math.random() * 0.24,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.8 + Math.random() * 1.2,
-        warmTint: i % 3 !== 0,
+        speed: 0.9 + Math.random() * 1.1,
+        warmGold: i % 2 === 0,
+      });
+    }
+
+    // 18 soft dusk fireflies drifting near neem canopy, roadside walls & veranda eaves
+    for (let i = 0; i < 18; i++) {
+      const nearVerandaOrTrees = i % 3 !== 0;
+      const u = nearVerandaOrTrees
+        ? i % 2 === 0
+          ? 0.06 + Math.random() * 0.32
+          : 0.64 + Math.random() * 0.32
+        : 0.36 + Math.random() * 0.32;
+      const v = nearVerandaOrTrees
+        ? 0.16 + Math.random() * 0.44
+        : 0.24 + Math.random() * 0.46;
+      this.particles.push({
+        kind: 'firefly',
+        u,
+        v,
+        vu: (Math.random() - 0.5) * 0.012,
+        vv: -0.003 + (Math.random() - 0.5) * 0.008,
+        radius: 1.2 + Math.random() * 1.8,
+        alpha: 0.28 + Math.random() * 0.42,
+        phase: Math.random() * Math.PI * 2,
+        speed: 1.1 + Math.random() * 1.5,
+        warmGold: i % 4 !== 0,
       });
     }
   }
@@ -210,7 +571,8 @@ export class NostalgiaBackdrop {
       }
       const dt = Math.min((now - this.lastTimestamp) / 1000, 0.08);
       this.lastTimestamp = now;
-      this.updateAndDrawParticles(dt, now * 0.001);
+      this.updateParallax(dt);
+      this.updateAndDrawAmbient(dt, now * 0.001);
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -223,182 +585,190 @@ export class NostalgiaBackdrop {
     }
   }
 
-  private drawParticlesStatic(): void {
+  private updateParallax(dt: number): void {
+    const targetX = -this.targetMouseNormX * 12;
+    const targetY = -this.targetMouseNormY * 7 + this.targetScrollOffsetY;
+    const lerp = Math.min(1, dt * 5.2);
+    this.currentParallaxX += (targetX - this.currentParallaxX) * lerp;
+    this.currentParallaxY += (targetY - this.currentParallaxY) * lerp;
+    this.sceneLayer.style.transform = `translate3d(${this.currentParallaxX.toFixed(2)}px, ${this.currentParallaxY.toFixed(2)}px, 0)`;
+  }
+
+  private drawAmbientStatic(): void {
     if (!this.ctx) return;
     this.ctx.clearRect(0, 0, this.width, this.height);
+    this.drawNeemFoliageShadows(0, true);
+    this.drawTungstenHalos(0, true);
     for (const p of this.particles) {
-      this.drawSingleParticle(p, p.alpha * 0.65);
+      this.drawParticle(p, p.alpha * 0.55);
     }
   }
 
-  private updateAndDrawParticles(dt: number, elapsedSec: number): void {
+  private updateAndDrawAmbient(dt: number, elapsedSec: number): void {
     if (!this.ctx) return;
     this.ctx.clearRect(0, 0, this.width, this.height);
 
-    for (const p of this.particles) {
-      p.x += (p.vx + Math.sin(elapsedSec * 0.7 + p.phase) * 3.5) * dt;
-      p.y += p.vy * dt;
+    this.drawNeemFoliageShadows(elapsedSec, false);
+    this.drawTungstenHalos(elapsedSec, false);
 
-      if (p.y < -12) {
-        p.y = this.height * (0.62 + Math.random() * 0.35);
-        p.x = this.width * (0.15 + Math.random() * 0.8);
+    for (const p of this.particles) {
+      if (p.kind === 'mote') {
+        p.u += (p.vu + Math.sin(elapsedSec * 0.55 + p.phase) * 0.003) * dt;
+        p.v += p.vv * dt;
+        if (p.v < 0.52) {
+          p.v = 0.91 + Math.random() * 0.04;
+          p.u = 0.34 + Math.random() * 0.46;
+        }
+        if (p.u < 0.28) p.u = 0.82;
+        if (p.u > 0.84) p.u = 0.3;
+
+        const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * p.speed + p.phase);
+        this.drawParticle(p, p.alpha * pulse * this.sunWarmth);
+      } else {
+        p.u += (p.vu + Math.sin(elapsedSec * 0.85 + p.phase) * 0.005) * dt;
+        p.v += (p.vv + Math.cos(elapsedSec * 0.65 + p.phase) * 0.004) * dt;
+
+        if (p.v < 0.1) p.v = 0.82;
+        if (p.v > 0.86) p.v = 0.14;
+        if (p.u < 0.03) p.u = 0.96;
+        if (p.u > 0.97) p.u = 0.04;
+
+        const flicker = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsedSec * p.speed + p.phase));
+        this.drawParticle(p, p.alpha * flicker * this.fireflyBoost);
       }
-      if (p.x < -12) p.x = this.width + 8;
-      if (p.x > this.width + 12) p.x = -8;
-
-      const flicker = 0.55 + 0.45 * Math.sin(elapsedSec * p.speed + p.phase);
-      this.drawSingleParticle(p, p.alpha * flicker);
     }
   }
 
-  private drawSingleParticle(p: FireflyParticle, alpha: number): void {
+  private drawTungstenHalos(elapsedSec: number, staticMode: boolean): void {
     if (!this.ctx) return;
-    const rgb = p.warmTint ? '250, 204, 21' : '245, 158, 11';
-    this.ctx.save();
-    this.ctx.fillStyle = `rgba(${rgb}, ${(alpha * 0.22).toFixed(3)})`;
-    this.ctx.beginPath();
-    this.ctx.arc(p.x, p.y, p.radius * 3.1, 0, Math.PI * 2);
-    this.ctx.fill();
+    const intensity = clampVal(this.lampIntensity, 0.6, 1.4);
 
-    this.ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+    // Subtle multi-frequency warm tungsten filament flicker
+    const flickerCenter = staticMode
+      ? 0.95
+      : 0.9 + 0.06 * Math.sin(elapsedSec * 7.3) + 0.04 * Math.sin(elapsedSec * 19.1 + 1.2);
+    const flickerLeft = staticMode
+      ? 0.94
+      : 0.88 + 0.07 * Math.sin(elapsedSec * 5.8 + 0.9) + 0.05 * Math.cos(elapsedSec * 14.2);
+    const flickerRight = staticMode
+      ? 0.94
+      : 0.89 + 0.06 * Math.sin(elapsedSec * 6.4 + 2.1) + 0.04 * Math.sin(elapsedSec * 16.5);
+
+    const centerLamp = this.projectScenePoint(0.556, 0.256);
+    const leftPorchA = this.projectScenePoint(0.312, 0.456);
+    const leftPorchB = this.projectScenePoint(0.326, 0.456);
+    const rightPorch = this.projectScenePoint(0.892, 0.494);
+
+    // Downward warm sodium streetlamp pool onto the lane
+    const streetFloor = this.projectScenePoint(0.562, 0.66);
+    this.ctx.save();
+    const coneGrad = this.ctx.createLinearGradient(
+      centerLamp.x,
+      centerLamp.y,
+      streetFloor.x,
+      streetFloor.y,
+    );
+    const coneAlpha = 0.08 * intensity * flickerCenter;
+    coneGrad.addColorStop(0, `rgba(254, 240, 138, ${(coneAlpha * 1.45).toFixed(3)})`);
+    coneGrad.addColorStop(0.5, `rgba(250, 204, 21, ${(coneAlpha * 0.72).toFixed(3)})`);
+    coneGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    this.ctx.fillStyle = coneGrad;
     this.ctx.beginPath();
-    this.ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    this.ctx.moveTo(centerLamp.x - 10 * centerLamp.scale, centerLamp.y);
+    this.ctx.lineTo(centerLamp.x + 10 * centerLamp.scale, centerLamp.y);
+    this.ctx.lineTo(streetFloor.x + 150 * centerLamp.scale, streetFloor.y);
+    this.ctx.lineTo(streetFloor.x - 140 * centerLamp.scale, streetFloor.y);
+    this.ctx.closePath();
+    this.ctx.fill();
+    this.ctx.restore();
+
+    // Streetlamp bulb & left/right veranda porch tungsten halos
+    this.drawBulbHalo(centerLamp.x, centerLamp.y, 82 * centerLamp.scale, 0.24 * intensity * flickerCenter);
+    this.drawBulbHalo(leftPorchA.x, leftPorchA.y, 46 * leftPorchA.scale, 0.22 * intensity * flickerLeft);
+    this.drawBulbHalo(leftPorchB.x, leftPorchB.y, 38 * leftPorchB.scale, 0.17 * intensity * flickerLeft);
+    this.drawBulbHalo(rightPorch.x, rightPorch.y, 58 * rightPorch.scale, 0.23 * intensity * flickerRight);
+  }
+
+  private drawBulbHalo(x: number, y: number, radius: number, alpha: number): void {
+    if (!this.ctx || radius <= 1) return;
+    const clampedAlpha = clampVal(alpha, 0, 0.45);
+    const grad = this.ctx.createRadialGradient(x, y, 0, x, y, radius);
+    grad.addColorStop(0, `rgba(254, 249, 195, ${(clampedAlpha * 1.15).toFixed(3)})`);
+    grad.addColorStop(0.28, `rgba(250, 204, 21, ${(clampedAlpha * 0.65).toFixed(3)})`);
+    grad.addColorStop(0.65, `rgba(234, 88, 12, ${(clampedAlpha * 0.22).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+
+    this.ctx.save();
+    this.ctx.fillStyle = grad;
+    this.ctx.beginPath();
+    this.ctx.arc(x, y, radius, 0, Math.PI * 2);
     this.ctx.fill();
     this.ctx.restore();
   }
 
-  private renderBackdropMarkup(): string {
-    return `
-      <div class="nostalgia-dusk-wash"></div>
-      <div class="nostalgia-lamp-cone"></div>
-      <div class="nostalgia-asphalt-grain"></div>
+  private drawNeemFoliageShadows(elapsedSec: number, staticMode: boolean): void {
+    if (!this.ctx) return;
 
-      <!-- Chalk-on-asphalt 90s street game watermarks -->
-      <svg class="nostalgia-chalk-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
-        <g stroke="#facc15" stroke-linecap="round" stroke-linejoin="round" fill="none">
-          <!-- Goli circle & striker target -->
-          <circle cx="290" cy="705" r="88" stroke-width="2.2" stroke-dasharray="9 6" />
-          <circle cx="290" cy="705" r="10" stroke-width="1.8" />
-          <circle cx="268" cy="688" r="6" stroke-width="1.5" />
-          <circle cx="312" cy="718" r="6" stroke-width="1.5" />
-          <path d="M210 798 Q290 778 372 802" stroke-width="1.8" stroke-dasharray="6 5" />
+    for (const cluster of NEEM_CLUSTERS) {
+      const sway = staticMode ? 0 : Math.sin(elapsedSec * 0.72 + cluster.phase) * 0.07;
+      const driftX = staticMode ? 0 : Math.sin(elapsedSec * 0.58 + cluster.phase) * 4;
+      const pt = this.projectScenePoint(cluster.u, cluster.v);
+      const sz = 28 * pt.scale * cluster.scale;
 
-          <!-- Seven Stones (Lagori) chalk ring & stone stack -->
-          <circle cx="725" cy="740" r="64" stroke-width="2" stroke-dasharray="10 7" />
-          <ellipse cx="725" cy="762" rx="34" ry="8" stroke-width="1.6" />
-          <ellipse cx="725" cy="751" rx="29" ry="7" stroke-width="1.6" />
-          <ellipse cx="725" cy="741" rx="25" ry="6" stroke-width="1.5" />
-          <ellipse cx="725" cy="731" rx="20" ry="5" stroke-width="1.5" />
-          <ellipse cx="725" cy="722" rx="16" ry="4.5" stroke-width="1.4" />
+      this.ctx.save();
+      this.ctx.translate(pt.x + driftX, pt.y);
+      this.ctx.rotate(cluster.baseAngle + sway);
+      this.ctx.fillStyle = cluster.isGroundShadow
+        ? 'rgba(10, 8, 12, 0.16)'
+        : 'rgba(8, 10, 9, 0.22)';
 
-          <!-- Hopscotch / Nondi grid -->
-          <g transform="translate(1030 620) rotate(-7)">
-            <rect x="0" y="0" width="52" height="46" stroke-width="1.8" />
-            <rect x="0" y="46" width="52" height="46" stroke-width="1.8" />
-            <rect x="-26" y="92" width="52" height="46" stroke-width="1.8" />
-            <rect x="26" y="92" width="52" height="46" stroke-width="1.8" />
-            <rect x="0" y="138" width="52" height="46" stroke-width="1.8" />
-            <path d="M-26 184 H78 A52 44 0 0 1 -26 184 Z" stroke-width="1.8" />
-          </g>
-        </g>
-      </svg>
+      // Draw a sprig of 5 tapered neem leaflets
+      for (let i = -2; i <= 2; i++) {
+        const lx = i * sz * 0.34;
+        const ly = Math.abs(i) * sz * 0.08;
+        const leafAngle = i * 0.32;
+        this.ctx.save();
+        this.ctx.translate(lx, ly);
+        this.ctx.rotate(leafAngle);
+        this.ctx.beginPath();
+        this.ctx.ellipse(0, 0, sz * 0.42, sz * 0.13, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.restore();
+      }
+      this.ctx.restore();
+    }
+  }
 
-      <!-- 90s Neighborhood silhouette: terraces, Yagi TV antennas, water tank, power wires with sparrows, scooter, neem branch, streetlamp -->
-      <svg class="nostalgia-skyline-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
-        <defs>
-          <radialGradient id="nostalgia-lamp-bulb" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95" />
-            <stop offset="45%" stop-color="#facc15" stop-opacity="0.55" />
-            <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
-          </radialGradient>
-        </defs>
+  private drawParticle(p: AmbientParticle, alpha: number): void {
+    if (!this.ctx) return;
+    const pt = this.projectScenePoint(p.u, p.v);
+    if (pt.x < -24 || pt.x > this.width + 24 || pt.y < -24 || pt.y > this.height + 24) {
+      return;
+    }
 
-        <!-- Swaying mango / neem foliage silhouette upper-left -->
-        <g class="nostalgia-tree-branch" fill="#09090b" opacity="0.62">
-          <path d="M-10 20 Q120 42 225 94 Q175 112 110 88 Q42 74 -10 86 Z" />
-          <ellipse cx="95" cy="72" rx="34" ry="14" transform="rotate(-18 95 72)" />
-          <ellipse cx="152" cy="86" rx="30" ry="12" transform="rotate(-12 152 86)" />
-          <ellipse cx="204" cy="108" rx="24" ry="10" transform="rotate(14 204 108)" />
-          <ellipse cx="48" cy="102" rx="28" ry="11" transform="rotate(20 48 102)" />
-        </g>
+    const safeAlpha = clampVal(alpha, 0, 0.85);
+    const rgb =
+      p.kind === 'mote'
+        ? p.warmGold
+          ? '253, 224, 71'
+          : '251, 146, 60'
+        : p.warmGold
+          ? '254, 240, 138'
+          : '250, 204, 21';
 
-        <!-- Distant drifting 90s kite silhouette -->
-        <g transform="translate(882 146) rotate(16)" fill="#18181b" stroke="#27272a" stroke-width="1.1" opacity="0.55">
-          <polygon points="0,-13 11,0 0,13 -11,0" />
-          <polygon points="0,13 4,20 -4,20" />
-          <path d="M0,20 Q-6,34 3,48" fill="none" stroke-dasharray="2 2" />
-        </g>
+    const haloRadius = p.radius * (p.kind === 'firefly' ? 3.8 : 2.6);
 
-        <!-- Overhead electric power lines & perched sparrows -->
-        <g stroke="#27272a" stroke-width="1.4" fill="none" opacity="0.65">
-          <path d="M0 198 Q380 264 760 228 T1440 204" />
-          <path d="M0 226 Q420 294 820 250 T1440 228" />
-        </g>
-        <g fill="#18181b" opacity="0.72">
-          <ellipse cx="418" cy="239" rx="5" ry="3.5" />
-          <circle cx="422" cy="235" r="2.4" />
-          <ellipse cx="446" cy="242" rx="4.5" ry="3.2" />
-          <circle cx="449" cy="238" r="2.2" />
-          <ellipse cx="980" cy="227" rx="5" ry="3.4" />
-          <circle cx="984" cy="223" r="2.3" />
-        </g>
+    this.ctx.save();
+    this.ctx.fillStyle = `rgba(${rgb}, ${(safeAlpha * 0.22).toFixed(3)})`;
+    this.ctx.beginPath();
+    this.ctx.arc(pt.x, pt.y, haloRadius, 0, Math.PI * 2);
+    this.ctx.fill();
 
-        <!-- Distant terrace rooftops silhouette -->
-        <path
-          d="M0 725 H155 V662 H245 V638 H365 V696 H520 V654 H670 V704 H855 V648 H1015 V694 H1185 V636 H1345 V675 H1440 V900 H0 Z"
-          fill="#0c0c0e"
-          opacity="0.78"
-        />
-
-        <!-- Classic rooftop overhead water tank -->
-        <g fill="#0c0c0e" opacity="0.78">
-          <rect x="895" y="616" width="48" height="24" rx="2" />
-          <rect x="903" y="640" width="6" height="10" />
-          <rect x="929" y="640" width="6" height="10" />
-        </g>
-
-        <!-- Classic 90s Yagi rooftop TV antennas -->
-        <g stroke="#27272a" stroke-width="2" fill="none" opacity="0.75">
-          <line x1="205" y1="662" x2="205" y2="594" />
-          <line x1="184" y1="604" x2="226" y2="604" />
-          <line x1="188" y1="612" x2="222" y2="612" />
-          <line x1="194" y1="622" x2="216" y2="622" />
-
-          <line x1="602" y1="654" x2="602" y2="588" />
-          <line x1="582" y1="598" x2="622" y2="598" />
-          <line x1="586" y1="608" x2="618" y2="608" />
-
-          <line x1="1265" y1="636" x2="1265" y2="572" />
-          <line x1="1244" y1="582" x2="1286" y2="582" />
-          <line x1="1249" y1="592" x2="1281" y2="592" />
-        </g>
-
-        <!-- Warm lit terrace window specks -->
-        <g fill="#facc15" opacity="0.16">
-          <rect x="275" y="662" width="12" height="16" rx="1" />
-          <rect x="294" y="662" width="12" height="16" rx="1" />
-          <rect x="910" y="672" width="14" height="18" rx="1" />
-          <rect x="1222" y="662" width="12" height="15" rx="1" />
-        </g>
-
-        <!-- Parked 90s steel scooter silhouette along lower-left curb -->
-        <g transform="translate(88 730)" fill="#18181b" stroke="#27272a" stroke-width="1.8" opacity="0.82">
-          <circle cx="22" cy="48" r="12" />
-          <circle cx="86" cy="48" r="12" />
-          <path d="M18 46 Q26 24 44 26 L68 28 Q78 20 84 44 L66 48 H34 Z" />
-          <path d="M74 30 L68 4 H56" fill="none" stroke-width="2.6" />
-          <circle cx="71" cy="7" r="4" fill="#facc15" opacity="0.28" />
-        </g>
-
-        <!-- Single tall sodium-vapor streetlamp (upper-right lamp origin) -->
-        <g opacity="0.92">
-          <path d="M1222 860 V206 Q1222 170 1184 166 L1110 158" stroke="#27272a" stroke-width="7" fill="none" stroke-linecap="round" />
-          <ellipse cx="1104" cy="162" rx="18" ry="6" fill="#3f3f46" />
-          <circle cx="1104" cy="168" r="44" fill="url(#nostalgia-lamp-bulb)" class="nostalgia-lamp-halo" />
-          <circle cx="1104" cy="167" r="6" fill="#fef08a" opacity="0.9" />
-        </g>
-      </svg>
-    `;
+    this.ctx.fillStyle = `rgba(${rgb}, ${safeAlpha.toFixed(3)})`;
+    this.ctx.beginPath();
+    this.ctx.arc(pt.x, pt.y, p.radius, 0, Math.PI * 2);
+    this.ctx.fill();
+    this.ctx.restore();
   }
 }
 

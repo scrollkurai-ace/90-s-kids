@@ -1,4 +1,5 @@
 import type { StreetGameId } from '../engine/types';
+import { VILLAGE_ARTWORK_PATHS } from './villageArtwork';
 
 export type StoryMoodId = '4:15' | '4:30' | '4:45' | '5:15' | '5:30' | '5:45' | '6:15';
 
@@ -42,6 +43,19 @@ export interface LifestyleCardSpec {
   description: string;
 }
 
+export interface OpeningStoryBeat {
+  beatNumber: 1 | 2 | 3;
+  id: string;
+  timeLabel: string;
+  kicker: string;
+  title: string;
+  headline: string;
+  narrative: string;
+  artworkPath: string;
+  artworkAlt: string;
+  mood: StoryMoodSpec;
+}
+
 export const NINETY_STORY_KICKER = '4:30 PM: Life Before Wi-Fi · 1998 Story';
 export const NINETY_STORY_HEADING = 'GULLY PROTOCOL: 1998';
 export const NINETY_STORY_LEAD =
@@ -49,6 +63,74 @@ export const NINETY_STORY_LEAD =
 export const NINETY_STORY_SUBHEAD =
   'Rogue Scroll Bots are erasing Summer Vacation. Grab your wooden Danda, snag a ₹1 Orange Ice-Stick, and take back the street across 3 punchy 16-bit episodes.';
 export const NINETY_STORY_CTA_LABEL = 'PLAY THE 2-MIN STORY ▶';
+
+export const PROTOCOL_HERO_SPEC = {
+  kicker: NINETY_STORY_KICKER,
+  heading: NINETY_STORY_HEADING,
+  lead: NINETY_STORY_LEAD,
+  subhead: NINETY_STORY_SUBHEAD,
+  ctaLabel: NINETY_STORY_CTA_LABEL,
+} as const;
+
+export const OPENING_STORY_BEATS: readonly OpeningStoryBeat[] = [
+  {
+    beatNumber: 1,
+    id: 'beat-1',
+    timeLabel: '4:05 PM',
+    kicker: 'Memory 1 of 3 · 4:05 PM',
+    title: 'The School Bell & The Thinnai',
+    headline: '4:05 PM · The School Bell & The Thinnai',
+    narrative:
+      'Canvas school bags hit the front veranda. No phones to charge—just the clink of glass marbles in your pocket and bare feet hitting warm red mud.',
+    artworkPath: VILLAGE_ARTWORK_PATHS.villageBg,
+    artworkAlt:
+      'A golden-hour 1990s village street with terracotta-roofed houses, front verandas, a parked bicycle, and kids gathering to play',
+    mood: {
+      moodId: '4:30',
+      duskHue: 'rgba(245, 158, 11, 0.16)',
+      lampIntensity: 0.72,
+      moodLabel: '4:05 PM Golden Afternoon Thinnai',
+    },
+  },
+  {
+    beatNumber: 2,
+    id: 'beat-2',
+    timeLabel: '5:15 PM',
+    kicker: 'Memory 2 of 3 · 5:15 PM',
+    title: 'Under the Neem Tree',
+    headline: '5:15 PM · Under the Neem Tree',
+    narrative:
+      'Seven flat stones stacked in the middle of the lane. One piece of stolen chalk. Everybody on the street—from 8 to 16—playing together till sunset.',
+    artworkPath: VILLAGE_ARTWORK_PATHS.lagori,
+    artworkAlt:
+      'Seven flat terracotta and slate Lagori stones stacked inside a white chalk ring beside a stitched red rubber ball',
+    mood: {
+      moodId: '5:15',
+      duskHue: 'rgba(217, 119, 6, 0.16)',
+      lampIntensity: 0.96,
+      moodLabel: '5:15 PM Under the Neem Tree',
+    },
+  },
+  {
+    beatNumber: 3,
+    id: 'beat-3',
+    timeLabel: '6:15 PM',
+    kicker: 'Memory 3 of 3 · 6:15 PM',
+    title: 'Before the Streetlights Hum',
+    headline: '6:15 PM · Before the Streetlights Hum',
+    narrative:
+      "The yellow lamp flickers on. Mom's voice echoes from the gate: 'Come inside!' And every kid begs for the same thing—just one last round.",
+    artworkPath: VILLAGE_ARTWORK_PATHS.heroStory,
+    artworkAlt:
+      'Barefoot kids smiling and running down a glowing 1990s village lane as warm tungsten streetlights flicker on',
+    mood: {
+      moodId: '6:15',
+      duskHue: 'rgba(250, 204, 21, 0.14)',
+      lampIntensity: 1.24,
+      moodLabel: '6:15 PM Before the Streetlights Hum',
+    },
+  },
+];
 
 export const NINETY_GOLDEN_DAYS_QUOTES: readonly string[] = [
   'No group chat needed — wherever five Hero cycles stood leaned by the wall, the gang was already there.',
