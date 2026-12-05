@@ -135,6 +135,7 @@ export class GoliGame implements MountedGameSession {
   private shotEvents: PhysicsEvent[] = [];
   private preserveSpotNextTurn = false;
   private isComboContinuation = false;
+  private roundCompleteReported = false;
 
   private rafId = 0;
   private lastFrameMs = 0;
@@ -242,6 +243,7 @@ export class GoliGame implements MountedGameSession {
     this.endlessTotalCoins = 0;
     this.endlessShareText = undefined;
     this.pendingEndlessAdvance = false;
+    this.phaseTimerMs = 0;
     this.aimState = null;
     this.aiTelegraph = null;
     this.pendingAiVelocity = null;
@@ -250,6 +252,7 @@ export class GoliGame implements MountedGameSession {
     this.shotEvents = [];
     this.preserveSpotNextTurn = false;
     this.isComboContinuation = false;
+    this.roundCompleteReported = false;
     this.physState.accumulator = 0;
 
     if (this.mode === 'daily') {
@@ -366,6 +369,7 @@ export class GoliGame implements MountedGameSession {
 
   private advanceToNextEndlessRound(): void {
     this.pendingEndlessAdvance = false;
+    this.roundCompleteReported = false;
     this.phaseTimerMs = 0;
     this.overlays.hideQuip();
     this.activeQuip = null;
@@ -390,6 +394,7 @@ export class GoliGame implements MountedGameSession {
     } else if (this.phase === 'sudden-death-banner') {
       this.phaseTimerMs = 0;
       this.overlays.hideQuip();
+      this.activeQuip = null;
       this.beginTurn(this.turn);
     }
   }
@@ -546,6 +551,7 @@ export class GoliGame implements MountedGameSession {
       this.phaseTimerMs -= realDtMs;
       if (this.phaseTimerMs <= 0) {
         this.overlays.hideQuip();
+        this.activeQuip = null;
         this.beginTurn(this.turn);
       }
     } else if (this.phase === 'ai-telegraph') {
@@ -772,6 +778,7 @@ export class GoliGame implements MountedGameSession {
           undefined,
           ENDLESS_CLEAR_BANNER_MS + 150,
         );
+        this.reportRoundComplete();
         return;
       }
 
@@ -1039,6 +1046,13 @@ export class GoliGame implements MountedGameSession {
 
     this.overlays.updateSnapshot(snapshot, this.audio.isMuted());
     this.overlays.showMatchEnd(snapshot, hasNextRival);
+    this.reportRoundComplete();
+  }
+
+  private reportRoundComplete(): void {
+    if (this.destroyed || this.roundCompleteReported) return;
+    this.roundCompleteReported = true;
+    this.context.onRoundComplete?.('goli');
   }
 
   private buildSnapshot(): MatchSnapshot {

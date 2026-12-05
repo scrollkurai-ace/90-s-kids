@@ -156,12 +156,18 @@ export interface DailySaveState {
   history: Record<string, DailyCompletionEntry>;
 }
 
-export type StreetGameId = 'goli' | 'lagori' | 'gilli-danda' | 'bambaram';
+export type StreetGameId =
+  | 'goli'
+  | 'lagori'
+  | 'gilli-danda'
+  | 'bambaram'
+  | 'gully-protocol';
 
 export interface LivePulseStats {
   totalVisitors: number;
   onlineNow: number;
   totalRounds: number;
+  minutesSaved: number;
   trendingGame: StreetGameId;
   perGame: Record<string, number>;
   source: 'live' | 'local';
@@ -184,6 +190,9 @@ export interface SaveData {
   gilliBestCombo: number;
   bambaramBestWave: number;
   bambaramBestKO: number;
+  protocolBestTimeMs: number | null;
+  protocolBestScore: number;
+  protocolCleared: boolean;
   strikers: StrikerSaveState;
   rivals: Record<string, RivalProgress>;
   daily: DailySaveState;
@@ -209,6 +218,19 @@ export interface IAudioEngine {
   playTopSpinHum(rpmRatio: number): void;
   playMetalClash(intensity: number): void;
   playWhoosh(): void;
+  playJump?(): void;
+  playDandaWhack?(): void;
+  playIceStickPowerup?(): void;
+  playBellCheckpoint?(): void;
+  playTvStaticHit?(): void;
+  playBossDefeat?(): void;
+  startProtocolTheme?(sugarRush?: boolean): void;
+  setProtocolThemeTempo?(sugarRush: boolean): void;
+  stopProtocolTheme?(): void;
+  toggleEveningAmbience?(): boolean;
+  isEveningAmbienceOn?(): boolean;
+  setEveningAmbiencePaused?(paused: boolean): void;
+  stopEveningAmbience?(): void;
 }
 
 export interface IStorageService {
@@ -227,6 +249,12 @@ export interface IStorageService {
   recordLagoriRun(wave: number, score: number, coinsEarned?: number): SaveData;
   recordGilliDandaRun(bestDandas: number, bestCombo: number, coinsEarned?: number): SaveData;
   recordBambaramRun(wave: number, koCount: number, coinsEarned?: number): SaveData;
+  recordProtocolRun(
+    timeMs: number,
+    score: number,
+    cleared: boolean,
+    coinsEarned?: number,
+  ): SaveData;
   recordRecentGame(gameId: string): SaveData;
   toggleFavoriteGame(gameId: string): { favorited: boolean; data: SaveData };
   markGameHintSeen(gameId: string): SaveData;

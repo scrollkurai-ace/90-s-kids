@@ -93,11 +93,13 @@ export function computeWhipTension(
   maxPull: number,
   quickSwipeSpeed = 0,
 ): number {
-  const safeMax = Math.max(1, maxPull);
-  const base = clamp(pullDist / safeMax, 0, 1);
+  const safePull = Number.isFinite(pullDist) ? Math.max(0, pullDist) : 0;
+  const safeMax = Number.isFinite(maxPull) ? Math.max(1, maxPull) : 1;
+  const safeSpeed = Number.isFinite(quickSwipeSpeed) ? quickSwipeSpeed : 0;
+  const base = clamp(safePull / safeMax, 0, 1);
   const swipeBonus =
-    quickSwipeSpeed > 460 && base < SWEET_SPOT_MIN
-      ? clamp((quickSwipeSpeed - 460) / 1450, 0, 0.24)
+    safeSpeed > 460 && base < SWEET_SPOT_MIN
+      ? clamp((safeSpeed - 460) / 1450, 0, 0.24)
       : 0;
   return clamp(base + swipeBonus, 0, 1);
 }

@@ -117,6 +117,7 @@ export class BambaramOverlays implements IBambaramOverlays {
   }
 
   public updateHud(snapshot: BambaramSnapshot, muted: boolean): void {
+    if (this.destroyed) return;
     this.muteBtn.textContent = muted ? '🔇' : '🔊';
     this.muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
 
@@ -435,7 +436,11 @@ export class BambaramOverlays implements IBambaramOverlays {
 
   private showToast(message: string): void {
     this.shareBackdrop?.querySelector('[data-testid="share-toast"]')?.remove();
-    if (this.toastTimer !== null && typeof window !== 'undefined') {
+    if (
+      this.toastTimer !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.clearTimeout === 'function'
+    ) {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }
@@ -445,7 +450,7 @@ export class BambaramOverlays implements IBambaramOverlays {
     toast.setAttribute('data-testid', 'share-toast');
     toast.textContent = message;
     this.shareBackdrop.appendChild(toast);
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
       this.toastTimer = window.setTimeout(() => {
         toast.remove();
         this.toastTimer = null;
@@ -454,7 +459,11 @@ export class BambaramOverlays implements IBambaramOverlays {
   }
 
   private closeShareModal(): void {
-    if (this.toastTimer !== null && typeof window !== 'undefined') {
+    if (
+      this.toastTimer !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.clearTimeout === 'function'
+    ) {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
     }

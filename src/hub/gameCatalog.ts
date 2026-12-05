@@ -1,38 +1,33 @@
 import type { SaveData, StreetGameId } from '../engine/types';
-import { BAMBARAM_GAME_MODULE } from '../games/bambaram/index';
-import type { StreetGameModule } from '../games/gameRegistry';
-import { GILLI_DANDA_GAME_MODULE } from '../games/gilli-danda/index';
-import { GOLI_GAME_MODULE } from '../games/goli/index';
+import {
+  GAME_REGISTRY,
+  getRegisteredGameModule,
+  type StreetGameModule,
+} from '../games/gameRegistry';
 import { RIVALS } from '../games/goli/rivals';
-import { LAGORI_GAME_MODULE } from '../games/lagori/index';
 
 export const PHASE2_GAMES: StreetGameModule[] = [
   {
-    ...LAGORI_GAME_MODULE,
+    ...GAME_REGISTRY.lagori,
     status: 'playable',
     badge: 'PLAY',
   },
   {
-    ...GILLI_DANDA_GAME_MODULE,
+    ...GAME_REGISTRY['gilli-danda'],
     status: 'playable',
     badge: 'PLAY',
   },
   {
-    ...BAMBARAM_GAME_MODULE,
+    ...GAME_REGISTRY.bambaram,
     status: 'playable',
     badge: 'PLAY',
   },
 ];
 
-export const STREET_GAMES: Record<StreetGameId, StreetGameModule> = {
-  goli: GOLI_GAME_MODULE,
-  lagori: PHASE2_GAMES[0],
-  'gilli-danda': PHASE2_GAMES[1],
-  bambaram: PHASE2_GAMES[2],
-};
+export const STREET_GAMES: Record<StreetGameId, StreetGameModule> = GAME_REGISTRY;
 
 export function getGameModuleById(id: StreetGameId): StreetGameModule {
-  return STREET_GAMES[id] ?? GOLI_GAME_MODULE;
+  return getRegisteredGameModule(id);
 }
 
 export type WorkbenchCategoryId =
@@ -44,9 +39,8 @@ export type WorkbenchCategoryId =
 
 export type WorkbenchQuickFilterId =
   | 'all'
+  | 'most-played'
   | 'quick-rounds'
-  | 'physics'
-  | 'high-score'
   | 'favorites';
 
 export interface WorkbenchGameStep {
@@ -66,7 +60,7 @@ export interface WorkbenchGameSpec {
   memoryLine: string;
   howItWorks: [WorkbenchGameStep, WorkbenchGameStep, WorkbenchGameStep];
   controlPills: string[];
-  filters: Array<Exclude<WorkbenchQuickFilterId, 'all' | 'favorites'>>;
+  filters: Array<Exclude<WorkbenchQuickFilterId, 'all' | 'most-played' | 'favorites'>>;
   rulesSummary: string[];
 }
 
@@ -99,7 +93,7 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
       },
     ],
     controlPills: ['Touch / Mouse', '~60s Round', '5 Rivals + Daily'],
-    filters: ['quick-rounds', 'physics'],
+    filters: ['quick-rounds'],
     rulesSummary: [
       'Knock 4 target marbles outside the chalk circle before your rival clears them.',
       'Landing in a trench or drain gap counts as a foul and re-spots one scored marble.',
@@ -134,7 +128,7 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
       },
     ],
     controlPills: ['Touch / Mouse', '~60s Round', '3 Hearts'],
-    filters: ['quick-rounds', 'high-score'],
+    filters: ['quick-rounds'],
     rulesSummary: [
       'Watch for the 0.45s red defender throw telegraph line before dodging clear.',
       'Barely evading a fast throw scores a +25 CLOSE CALL! bonus.',
@@ -169,7 +163,7 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
       },
     ],
     controlPills: ['Tap / Space', '~45s Round', '3 Attempts'],
-    filters: ['quick-rounds', 'physics', 'high-score'],
+    filters: ['quick-rounds'],
     rulesSummary: [
       'Chain up to 3 Tip-Juggles (x2, x3, x4) before timing your Full Danda Smash.',
       'If an outfielder catches your gilli on the full before it bounces, you are out!',
@@ -204,7 +198,7 @@ export const WORKBENCH_GAMES: WorkbenchGameSpec[] = [
       },
     ],
     controlPills: ['Drag + Bash', '~60s Round', 'Wave Survival'],
-    filters: ['physics', 'high-score'],
+    filters: [],
     rulesSummary: [
       'Nail Bash unleashes a directional lunge with metal-clash sparks and heavy knockback.',
       'Keep your top spinning above 0% RPM and stay inside the lime-chalk ring.',
@@ -246,9 +240,8 @@ export const WORKBENCH_QUICK_FILTERS: ReadonlyArray<{
   label: string;
 }> = [
   { id: 'all', label: 'All' },
-  { id: 'quick-rounds', label: '1-Minute Rounds' },
-  { id: 'physics', label: 'Physics' },
-  { id: 'high-score', label: 'High Score' },
+  { id: 'most-played', label: 'Most Played' },
+  { id: 'quick-rounds', label: '1-Min Rounds' },
   { id: 'favorites', label: 'Favorites' },
 ];
 
@@ -263,6 +256,23 @@ export const GULLY_90S_FACTS: readonly string[] = [
 
 export function getWorkbenchGameById(id: StreetGameId): WorkbenchGameSpec {
   return WORKBENCH_GAMES.find((g) => g.id === id) ?? WORKBENCH_GAMES[0];
+}
+
+export function getTrendingGameLabel(id: StreetGameId | string): string {
+  switch (id) {
+    case 'goli':
+      return 'Goli';
+    case 'lagori':
+      return 'Seven Stones (Lagori)';
+    case 'gilli-danda':
+      return 'Gilli Danda';
+    case 'bambaram':
+      return 'Bambaram';
+    case 'gully-protocol':
+      return 'Gully Protocol: 1998';
+    default:
+      return 'Goli';
+  }
 }
 
 export function getNextUnlockedRivalId(save: SaveData): string {
@@ -298,6 +308,10 @@ export function formatGamePersonalBest(gameId: StreetGameId, save: SaveData): st
       return `Best ${save.gilliBestDandas}D · x${save.gilliBestCombo}`;
     case 'bambaram':
       return `Best W${save.bambaramBestWave} · ${save.bambaramBestKO} KO`;
+    case 'gully-protocol':
+      return save.protocolCleared && save.protocolBestTimeMs !== null
+        ? `Cleared · ${(save.protocolBestTimeMs / 1000).toFixed(1)}s`
+        : `${save.protocolBestScore} pts`;
   }
 }
 
@@ -366,6 +380,12 @@ export function renderGameEmblemSvg(gameId: StreetGameId, size = 40): string {
         <rect x="10.5" y="12.2" width="11" height="2.8" fill="#facc15"/>
         <rect x="15" y="5.5" width="2" height="4.5" rx="0.8" fill="#fafafa"/>
         <line x1="16" y1="21" x2="16" y2="25" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>
+      </svg>`;
+    case 'gully-protocol':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#18181b" stroke="#facc15" stroke-width="1.5"/>
+        <circle cx="16" cy="11" r="4.5" fill="#facc15"/>
+        <rect x="11" y="17" width="10" height="9" rx="2" fill="#fb923c"/>
       </svg>`;
   }
 }

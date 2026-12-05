@@ -33,11 +33,13 @@ import {
   TOTAL_STONES,
   TOWER_CENTER,
   type ILagoriOverlay,
+  type LagoriOverlayCallbacks,
   type LagoriSimEvent,
   type LagoriSnapshot,
   type LagoriState,
 } from '../src/games/lagori';
 import { LagoriOverlay } from '../src/games/lagori/LagoriOverlay';
+import { LagoriRenderer } from '../src/games/lagori/LagoriRenderer';
 import type { MountedGameSession } from '../src/games/gameRegistry';
 
 function stepFor(state: LagoriState, totalSec: number, dt = 1 / 60): LagoriSimEvent[] {
@@ -975,6 +977,327 @@ describe('Persistence & LagoriGame lifecycle', () => {
       game = null;
     } finally {
       overlay?.destroy();
+      game?.destroy();
+      if (hadDocument) scope.document = prevDocument;
+      else delete scope.document;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
+    }
+  });
+
+  it('calls onRoundComplete("lagori") once on wave-clear and once on Wave-1 game-over, never on restartRun/exit/destroy, and renders zero-text hints', () => {
+    const scope = globalThis as unknown as {
+      document?: unknown;
+      requestAnimationFrame?: (cb: FrameRequestCallback) => number;
+      cancelAnimationFrame?: (id: number) => void;
+    };
+    const hadDocument = 'document' in scope;
+    const prevDocument = scope.document;
+    const hadRaf = 'requestAnimationFrame' in scope;
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = 'cancelAnimationFrame' in scope;
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let game: LagoriGame | null = null;
+
+    try {
+      type PointerListener = (e: PointerEvent) => void;
+      const listeners = new Map<string, Set<PointerListener>>();
+      const rafCallbacks = new Map<number, FrameRequestCallback>();
+      let nextRafId = 1;
+      const textDrawCalls: string[] = [];
+
+      const makeMock2dCtx = () =>
+        ({
+          imageSmoothingEnabled: false,
+          fillStyle: '#000',
+          strokeStyle: '#000',
+          lineWidth: 1,
+          globalAlpha: 1,
+          save() {},
+          restore() {},
+          translate() {},
+          rotate() {},
+          fillRect() {},
+          strokeRect() {},
+          drawImage() {},
+          beginPath() {},
+          closePath() {},
+          moveTo() {},
+          lineTo() {},
+          arc() {},
+          ellipse() {},
+          fill() {},
+          stroke() {},
+          setLineDash() {},
+          createLinearGradient() {
+            return { addColorStop() {} };
+          },
+          fillText(text: string) {
+            textDrawCalls.push(`fillText:${text}`);
+          },
+          strokeText(text: string) {
+            textDrawCalls.push(`strokeText:${text}`);
+          },
+        }) as unknown as CanvasRenderingContext2D;
+
+      const makeStubCanvas = (with2dCtx: boolean) =>
+        ({
+          className: '',
+          width: 0,
+          height: 0,
+          style: {} as Record<string, string>,
+          setAttribute() {},
+          getAttribute: () => null,
+          getContext: () => (with2dCtx ? makeMock2dCtx() : null),
+          getBoundingClientRect: () => ({
+            left: 0,
+            top: 0,
+            right: 360,
+            bottom: 640,
+            width: 360,
+            height: 640,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }),
+          addEventListener(type: string, fn: PointerListener) {
+            const set = listeners.get(type) ?? new Set<PointerListener>();
+            set.add(fn);
+            listeners.set(type, set);
+          },
+          removeEventListener(type: string, fn: PointerListener) {
+            listeners.get(type)?.delete(fn);
+          },
+          setPointerCapture() {},
+          hasPointerCapture: () => false,
+          releasePointerCapture() {},
+          remove() {},
+        }) as unknown as HTMLCanvasElement;
+
+      const stubContainer = {
+        appendChild(child: unknown) {
+          return child;
+        },
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) =>
+          tag === 'canvas' ? makeStubCanvas(false) : {},
+      };
+      scope.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        rafCallbacks.set(id, cb);
+        return id;
+      };
+      scope.cancelAnimationFrame = (id: number) => {
+        rafCallbacks.delete(id);
+      };
+
+      const stubAudio: IAudioEngine = {
+        unlock() {},
+        setMuted() {},
+        isMuted: () => true,
+        playMarbleClack() {},
+        playObstacleHit() {},
+        playChalkScrape() {},
+        playFlickLaunch() {},
+        playRingExit() {},
+        playScratchFoul() {},
+        playSuddenDeathHeartbeat() {},
+        playVictoryFanfare() {},
+        playDefeatTone() {},
+        playUiTap() {},
+        playStoneShatter() {},
+        playStoneStack() {},
+        playWoodCrack() {},
+        playTopSpinHum() {},
+        playMetalClash() {},
+        playWhoosh() {},
+      };
+
+      // Verify LagoriRenderer onboarding hints draw zero text
+      const renderCanvas = makeStubCanvas(true);
+      const renderer = new LagoriRenderer(renderCanvas);
+      const hintJuice = new JuiceManager();
+      const hintState = createLagoriState(12345);
+      renderer.render({
+        state: hintState,
+        aim: null,
+        dragOrigin: null,
+        dragCurrent: null,
+        juice: hintJuice,
+        shakeOffset: { x: 0, y: 0 },
+        elapsedSec: 0.4,
+        showSmashHint: true,
+        showRestackHint: false,
+      });
+      shatterTower(hintState);
+      hintState.phase = 'restack';
+      renderer.render({
+        state: hintState,
+        aim: null,
+        dragOrigin: null,
+        dragCurrent: null,
+        juice: hintJuice,
+        shakeOffset: { x: 0, y: 0 },
+        elapsedSec: 0.4,
+        showSmashHint: false,
+        showRestackHint: true,
+      });
+      expect(textDrawCalls).toEqual([]);
+      renderer.destroy();
+
+      const testStorage = new StorageService('test_lagori_round_complete', null);
+      const juice = new JuiceManager();
+      const roundCompletions: string[] = [];
+      let capturedCallbacks: LagoriOverlayCallbacks | null = null;
+      let exitCalled = 0;
+
+      const stubOverlay: ILagoriOverlay = {
+        updateHud() {},
+        showPostMatch() {},
+        hidePostMatch() {},
+        destroy() {},
+      };
+
+      game = new LagoriGame(
+        {
+          container: stubContainer,
+          audio: stubAudio,
+          storage: testStorage,
+          juice,
+          analytics,
+          mode: 'rival',
+          onExitToHub: () => {
+            exitCalled += 1;
+          },
+          onOpenLocker: () => {},
+          onRoundComplete: (gameId) => {
+            roundCompletions.push(gameId);
+          },
+        },
+        {
+          seed: 12345,
+          overlayFactory: (_root, callbacks) => {
+            capturedCallbacks = callbacks;
+            return stubOverlay;
+          },
+        },
+      );
+
+      expect(roundCompletions).toEqual([]);
+
+      const dispatchPointer = (
+        type: 'pointerdown' | 'pointermove' | 'pointerup',
+        clientX: number,
+        clientY: number,
+      ) => {
+        const event = {
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          pointerType: 'mouse',
+          clientX,
+          clientY,
+        } as unknown as PointerEvent;
+        for (const fn of listeners.get(type) ?? []) {
+          fn(event);
+        }
+      };
+
+      let simTimeMs = performance.now();
+      const stepRafUntil = (predicate: () => boolean, maxFrames = 300) => {
+        for (let f = 0; f < maxFrames; f++) {
+          if (predicate()) break;
+          simTimeMs += 16.7;
+          const pending = Array.from(rafCallbacks.values());
+          rafCallbacks.clear();
+          for (const cb of pending) {
+            cb(simTimeMs);
+          }
+        }
+      };
+
+      // Phase 1: Slingshot shatter
+      dispatchPointer('pointerdown', THROWER_ORIGIN.x, THROWER_ORIGIN.y);
+      dispatchPointer('pointermove', THROWER_ORIGIN.x, THROWER_ORIGIN.y + 72);
+      dispatchPointer('pointerup', THROWER_ORIGIN.x, THROWER_ORIGIN.y + 72);
+      stepRafUntil(() => game!.getSnapshot().phase === 'restack', 120);
+      expect(game.getSnapshot().phase).toBe('restack');
+      expect(roundCompletions).toEqual([]);
+
+      // Phase 2: Isolate restack and tap-steer through all 7 stones -> wave-clear
+      const simState = game.getState();
+      for (const def of simState.defenders) {
+        def.cooldownTimer = 999;
+      }
+
+      for (let i = 0; i < TOTAL_STONES; i++) {
+        const targetStone = simState.stones.find((s) => s.state === 'scattered');
+        expect(targetStone).toBeDefined();
+        if (!targetStone) break;
+        targetStone.vel = { x: 0, y: 0 };
+        targetStone.z = 0;
+
+        dispatchPointer('pointerdown', targetStone.pos.x, targetStone.pos.y);
+        dispatchPointer('pointerup', targetStone.pos.x, targetStone.pos.y);
+        stepRafUntil(() => simState.heldStoneId !== null, 240);
+        expect(simState.heldStoneId).not.toBeNull();
+
+        dispatchPointer('pointerdown', TOWER_CENTER.x, TOWER_CENTER.y);
+        dispatchPointer('pointerup', TOWER_CENTER.x, TOWER_CENTER.y);
+        stepRafUntil(
+          () => simState.heldStoneId === null || game!.getSnapshot().phase === 'wave-clear',
+          240,
+        );
+      }
+
+      expect(game.getSnapshot().phase).toBe('wave-clear');
+      expect(game.getSnapshot().wavesCleared).toBe(1);
+      expect(game.getSnapshot().wave).toBe(2);
+      expect(roundCompletions).toEqual(['lagori']);
+
+      // Advancing through wave-clear celebration into Wave 2 does NOT double-fire Wave 1
+      stepRafUntil(() => game!.getSnapshot().phase === 'smash-aim', 150);
+      expect(game.getSnapshot().phase).toBe('smash-aim');
+      expect(game.getSnapshot().wave).toBe(2);
+      expect(roundCompletions).toEqual(['lagori']);
+
+      // Restarting mid-run does NOT fire onRoundComplete and resets guard cleanly
+      expect(capturedCallbacks).not.toBeNull();
+      capturedCallbacks!.onRestart();
+      expect(game.getSnapshot().wave).toBe(1);
+      expect(game.getSnapshot().wavesCleared).toBe(0);
+      expect(game.getSnapshot().hearts).toBe(MAX_HEARTS);
+      expect(roundCompletions).toEqual(['lagori']);
+
+      // Wave-1 game-over (9 wide misses -> finishRun()) fires onRoundComplete once
+      for (let m = 0; m < 9; m++) {
+        dispatchPointer('pointerdown', 180, 480);
+        dispatchPointer('pointermove', 160, 540);
+        dispatchPointer('pointerup', 160, 540);
+        stepRafUntil(
+          () =>
+            game!.getSnapshot().phase === 'smash-aim' ||
+            game!.getSnapshot().phase === 'game-over',
+          120,
+        );
+      }
+
+      expect(game.getSnapshot().phase).toBe('game-over');
+      expect(roundCompletions).toEqual(['lagori', 'lagori']);
+
+      // Restart, exit to map, and destroy() after game-over do NOT trigger extra round completions
+      capturedCallbacks!.onRestart();
+      capturedCallbacks!.onBackToMap();
+      expect(exitCalled).toBe(1);
+      game.destroy();
+      game = null;
+      expect(roundCompletions).toEqual(['lagori', 'lagori']);
+    } finally {
       game?.destroy();
       if (hadDocument) scope.document = prevDocument;
       else delete scope.document;

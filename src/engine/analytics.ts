@@ -16,7 +16,15 @@ export interface AnalyticsEventPayloadMap {
   first_flick_completed: { timeToFirstFlickMs: number; isFirstVisit: boolean };
   match_1_completed: { won: boolean; shotsTaken: number };
   rematch_clicked: {
-    mode: 'rival' | 'daily' | 'endless' | 'lagori' | 'gilli-danda' | 'bambaram' | 'arcade';
+    mode:
+      | 'rival'
+      | 'daily'
+      | 'endless'
+      | 'lagori'
+      | 'gilli-danda'
+      | 'bambaram'
+      | 'gully-protocol'
+      | 'arcade';
     rivalId: string | null;
     gameId?: StreetGameId;
   };

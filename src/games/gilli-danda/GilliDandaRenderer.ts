@@ -33,10 +33,21 @@ const SKY_BANDS: ReadonlyArray<{ y: number; h: number; color: string }> = [
   { y: 268, h: 32, color: '#f7c87e' },
 ];
 
+interface WorldPopup {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  age: number;
+  life: number;
+}
+
 export class GilliDandaRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private trailPoints: Array<{ x: number; z: number; alpha: number }> = [];
+  private worldPopups: WorldPopup[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -51,6 +62,63 @@ export class GilliDandaRenderer {
 
   public resetTrail(): void {
     this.trailPoints.length = 0;
+    this.worldPopups.length = 0;
+  }
+
+  public spawnWorldPopup(
+    x: number,
+    y: number,
+    text: string,
+    color = '#ffd966',
+  ): void {
+    if (!text) return;
+    const safeX = Number.isFinite(x) ? Math.max(46, x) : 46;
+    let safeY = clamp(
+      Number.isFinite(y) ? y - 12 : GROUND_Y - 30,
+      62,
+      VIRTUAL_HEIGHT - 64,
+    );
+
+    for (let i = this.worldPopups.length - 1; i >= 0; i--) {
+      const existing = this.worldPopups[i];
+      if (
+        existing.age < 0.35 &&
+        Math.abs(existing.x - safeX) < 56 &&
+        Math.abs(existing.y - safeY) < 16
+      ) {
+        safeY = Math.max(58, existing.y - 14);
+      }
+    }
+
+    if (this.worldPopups.length >= 10) {
+      this.worldPopups.shift();
+    }
+
+    this.worldPopups.push({
+      x: safeX,
+      y: safeY,
+      vy: -34,
+      text,
+      color,
+      age: 0,
+      life: 0.92,
+    });
+  }
+
+  public updateEffects(dtSec: number): void {
+    if (!Number.isFinite(dtSec) || dtSec <= 0 || this.worldPopups.length === 0) {
+      return;
+    }
+    let writeIdx = 0;
+    for (let i = 0; i < this.worldPopups.length; i++) {
+      const pop = this.worldPopups[i];
+      pop.age += dtSec;
+      if (pop.age >= pop.life) continue;
+      pop.y += pop.vy * dtSec;
+      pop.vy *= Math.exp(-2.4 * dtSec);
+      this.worldPopups[writeIdx++] = pop;
+    }
+    this.worldPopups.length = writeIdx;
   }
 
   public render(params: GilliRenderParams): void {
@@ -110,11 +178,14 @@ export class GilliDandaRenderer {
     }
 
     // World-space popups & particles follow camera scroll during flight
+    const activeCamX =
+      state.phase === 'flight' || state.phase === 'attempt-result' ? camX : 0;
     ctx.save();
-    if (state.phase === 'flight' || state.phase === 'attempt-result') {
-      ctx.translate(-Math.round(camX), 0);
+    if (activeCamX !== 0) {
+      ctx.translate(-Math.round(activeCamX), 0);
     }
     juice.renderParticlesAndPopups(ctx);
+    this.drawWorldPopups(ctx, activeCamX);
     ctx.restore();
 
     ctx.restore();
@@ -775,9 +846,11 @@ export class GilliDandaRenderer {
 
     ctx.save();
 
-    if (!status.isDescendingReady) {
-      // Subtle dashed ring while gilli is still climbing up
-      ctx.strokeStyle = 'rgba(245, 185, 113, 0.42)';
+    if (!status.isDescendingReady || state.whiffedThisAttempt) {
+      // Subtle dashed ring while gilli is climbing or after a whiff
+      ctx.strokeStyle = state.whiffedThisAttempt
+        ? 'rgba(255, 90, 95, 0.35)'
+        : 'rgba(245, 185, 113, 0.42)';
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -847,7 +920,7 @@ export class GilliDandaRenderer {
     showOnboardingHint: boolean,
   ): void {
     const barX = 48;
-    const barY = 564;
+    const barY = 568;
     const barW = 264;
     const barH = 22;
 
@@ -887,7 +960,7 @@ export class GilliDandaRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fff3d6';
-    ctx.fillText('TAP TO FLIP GILLI!', VIRTUAL_WIDTH / 2, barY - 14);
+    ctx.fillText('TAP TO FLIP GILLI!', VIRTUAL_WIDTH / 2, barY - 13);
 
     if (showOnboardingHint) {
       this.drawZeroTextTapHint(ctx, VIRTUAL_WIDTH / 2 + 12, barY + barH + 12, elapsedSec);
@@ -999,7 +1072,47 @@ export class GilliDandaRenderer {
     ctx.restore();
   }
 
+  private drawWorldPopups(ctx: CanvasRenderingContext2D, activeCamX: number): void {
+    if (this.worldPopups.length === 0) return;
+
+    ctx.save();
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < this.worldPopups.length; i++) {
+      const pop = this.worldPopups[i];
+      const screenX = pop.x - activeCamX;
+      if (screenX < -120 || screenX > VIRTUAL_WIDTH + 120) continue;
+
+      const t = clamp(pop.age / pop.life, 0, 1);
+      const alpha = t < 0.65 ? 1 : clamp((1 - t) / 0.35, 0, 1);
+      const popIn = pop.age < 0.11 ? lerp(1.32, 1.0, pop.age / 0.11) : 1.0;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(Math.round(pop.x), Math.round(pop.y));
+      if (popIn !== 1) {
+        ctx.scale(popIn, popIn);
+      }
+
+      ctx.fillStyle = '#2a1b2e';
+      ctx.fillText(pop.text, -1, 0);
+      ctx.fillText(pop.text, 1, 0);
+      ctx.fillText(pop.text, 0, -1);
+      ctx.fillText(pop.text, 0, 1);
+      ctx.fillText(pop.text, 1, 2);
+
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, 0, 0);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   public destroy(): void {
     this.trailPoints.length = 0;
+    this.worldPopups.length = 0;
   }
 }

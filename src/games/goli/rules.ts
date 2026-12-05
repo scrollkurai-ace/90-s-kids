@@ -729,6 +729,7 @@ export function evaluateTurnOutcome(
     }
     if (rajaExitCount > 0 && isSuddenDeath) {
       spawnRajaGoli(world);
+      reSpottedCount += 1;
     }
 
     // Scratch penalty: re-spot 1 previously scored marble (if shooter has any).

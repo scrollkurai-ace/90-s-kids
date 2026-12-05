@@ -37,6 +37,7 @@ export interface LagoriGameOptions {
     storage: IStorageService,
     analyticsClient: AnalyticsRingBuffer,
   ) => ILagoriOverlay;
+  seed?: number;
 }
 
 export class LagoriGame implements MountedGameSession {
@@ -54,6 +55,7 @@ export class LagoriGame implements MountedGameSession {
   private state: LagoriState;
   private aimState: LagoriAimState | null = null;
   private runPersisted = false;
+  private lastReportedWave = 0;
   private hintSeenOnLaunch = false;
   private firstInteractionRecorded = false;
 
@@ -136,6 +138,8 @@ export class LagoriGame implements MountedGameSession {
     } else if (this.pointerMode === 'none' && this.state.phase === 'restack') {
       // Transition seamlessly if finger was pressed just as shatter-pause ended
       this.pointerMode = 'drag-runner';
+      this.state.restackHintTimer = 0;
+      this.markControlHintSeen();
       this.hasStartedDragMove = false;
       this.lastDragPos = pos;
       this.dragGain = 1.15;
@@ -143,6 +147,7 @@ export class LagoriGame implements MountedGameSession {
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
+    if (this.destroyed) return;
     if (e.pointerId !== this.activePointerId) return;
     this.releasePointer(e.pointerId);
 
@@ -177,6 +182,7 @@ export class LagoriGame implements MountedGameSession {
   };
 
   private readonly handlePointerCancel = (e: PointerEvent): void => {
+    if (this.destroyed) return;
     if (e.pointerId !== this.activePointerId) return;
     this.releasePointer(e.pointerId);
     this.aimState = null;
@@ -221,7 +227,7 @@ export class LagoriGame implements MountedGameSession {
           this.analyticsClient,
         );
 
-    this.state = createLagoriState(Date.now() ^ 0x9e3779b9);
+    this.state = createLagoriState(options?.seed ?? (Date.now() ^ 0x9e3779b9));
     this.syncHintStateFromStorage();
     this.juice.reset();
     this.syncHud();
@@ -293,6 +299,7 @@ export class LagoriGame implements MountedGameSession {
     this.aimState = null;
     this.resetPointerState();
     this.runPersisted = false;
+    this.lastReportedWave = 0;
     this.state = createLagoriState((Date.now() ^ (Math.random() * 0xffff)) >>> 0);
     this.syncHintStateFromStorage();
     this.syncHud();
@@ -379,6 +386,7 @@ export class LagoriGame implements MountedGameSession {
         const dt = Math.min(remaining, 1 / 60);
         const events = stepLagoriSimulation(this.state, dt);
         this.processSimEvents(events);
+        if (this.destroyed) return;
         remaining -= dt;
         if (events.some((ev) => ev.type === 'game-over')) {
           break;
@@ -387,6 +395,7 @@ export class LagoriGame implements MountedGameSession {
       this.syncHud();
     }
 
+    if (this.destroyed) return;
     this.renderFrame(juiceStep.shakeOffset);
 
     this.scheduleNextFrame();
@@ -464,6 +473,10 @@ export class LagoriGame implements MountedGameSession {
             '#38b764',
           );
           this.audio.playVictoryFanfare();
+          if (this.lastReportedWave < ev.clearedWave) {
+            this.lastReportedWave = ev.clearedWave;
+            this.context.onRoundComplete?.('lagori');
+          }
           break;
 
         case 'game-over':
@@ -494,12 +507,22 @@ export class LagoriGame implements MountedGameSession {
       won: snapshot.wavesCleared > 0,
     });
 
+    if (this.lastReportedWave < this.state.wave) {
+      this.lastReportedWave = this.state.wave;
+      this.context.onRoundComplete?.('lagori');
+    }
+
+    if (this.destroyed) return;
     this.syncHud();
     this.overlay.showPostMatch(snapshot);
   }
 
   private syncHud(): void {
     this.overlay.updateHud(buildLagoriSnapshot(this.state), this.audio.isMuted());
+  }
+
+  public getState(): LagoriState {
+    return this.state;
   }
 
   public getSnapshot(): LagoriSnapshot {
@@ -556,6 +579,9 @@ export class LagoriGame implements MountedGameSession {
     if (this.rafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
+    }
+    if (this.activePointerId !== null) {
+      this.releasePointer(this.activePointerId);
     }
     this.aimState = null;
     this.resetPointerState();

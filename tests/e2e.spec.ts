@@ -454,21 +454,57 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
   expect(Math.abs(leftBox!.y - workBox!.y)).toBeLessThan(24);
   expect(Math.abs(rightBox!.y - workBox!.y)).toBeLessThan(24);
 
+  const backdrop = page.getByTestId('nostalgia-backdrop');
+  await expect(backdrop).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+
   const colors = await page.evaluate(() => {
     const bodyBg = getComputedStyle(document.body).backgroundColor;
     const rail = document.querySelector('.wb-rail-left');
+    const bgEl = document.querySelector('[data-testid="nostalgia-backdrop"]');
     const cta = document.querySelector('[data-testid="play-game-goli"]');
     return {
       bodyBg,
       railBg: rail ? getComputedStyle(rail).backgroundColor : null,
+      railBlur: rail ? getComputedStyle(rail).backdropFilter : null,
+      bgPointerEvents: bgEl ? getComputedStyle(bgEl).pointerEvents : null,
+      bgZIndex: bgEl ? getComputedStyle(bgEl).zIndex : null,
       ctaBg: cta ? getComputedStyle(cta).backgroundColor : null,
       ctaColor: cta ? getComputedStyle(cta).color : null,
     };
   });
   expect(colors.bodyBg).toBe('rgb(18, 18, 20)');
-  expect(colors.railBg).toBe('rgb(24, 24, 27)');
+  expect(colors.railBg).toBe('rgba(24, 24, 27, 0.86)');
+  expect(colors.railBlur).toContain('blur(');
+  expect(colors.bgPointerEvents).toBe('none');
+  expect(colors.bgZIndex).toBe('0');
   expect(colors.ctaBg).toBe('rgb(250, 204, 21)');
   expect(colors.ctaColor).toBe('rgb(18, 18, 20)');
+
+  // Verify Live Gully Pulse Strip & "4:30 PM: Life Before Wi-Fi" 90s Story + mood shift + share
+  await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
+  await expect(page.getByTestId('live-pulse-source')).toBeVisible();
+  const storySection = page.getByTestId('ninety-story-section');
+  await expect(storySection).toBeVisible();
+  await expect(storySection).toContainText('4:30 PM: Life Before Wi-Fi');
+  await expect(page.getByTestId('golden-days-quote')).toBeVisible();
+  for (const id of GAME_IDS) {
+    await expect(page.getByTestId(`story-play-${id}`)).toBeVisible();
+  }
+  await expect(page.getByTestId('lifestyle-cards').locator('.wb-lifestyle-card')).toHaveCount(3);
+
+  await page.getByTestId('story-chapter-bambaram').hover();
+  await expect(backdrop).toHaveAttribute('data-mood', '5:45');
+
+  const ambienceBtn = page.getByTestId('ambience-btn');
+  await expect(ambienceBtn).toHaveAttribute('aria-pressed', 'false');
+  await ambienceBtn.click();
+  await expect(ambienceBtn).toHaveAttribute('aria-pressed', 'true');
+  await ambienceBtn.click();
+  await expect(ambienceBtn).toHaveAttribute('aria-pressed', 'false');
+
+  await page.getByTestId('story-share-btn').click();
+  await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
 
   // Wait for right-rail Live Top Scores to populate before capturing desktop workbench
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
@@ -547,9 +583,11 @@ test('Desktop (1280x800): HomeWorkbench 3-column layout, 4 cards, Favorites/Rece
   await expect(palette).toBeHidden();
   await expect(page.getByTestId('game-canvas')).toBeVisible();
   await expect(page.getByTestId('stage-title')).toContainText('Seven Stones');
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
 
   await page.getByTestId('stage-home-btn').click();
   await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
   await expect(page.getByTestId('nav-recent-count')).toHaveText('1');
 
   // Shortcuts 1-4 launch games cleanly and Esc / ← Home return cleanly
@@ -1088,17 +1126,22 @@ test('Mobile (390x844): Workbench zero overflow, all 4 games exact 9:16 geometry
     expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390.5);
   }
   await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
+  await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
+  await expect(page.getByTestId('ninety-story-section')).toBeVisible();
+  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'false');
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
   await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-mobile.png` });
 
   // 1. Goli on Mobile 390x844
   await page.getByTestId('play-game-goli').click();
+  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'true');
   const goliBox = await assertMobileNineSixteenStage(page);
   await expect(page.getByTestId('hud-turn')).toContainText('YOUR SHOT');
   await performCanvasSlingshot(page, goliBox, vec2(180, 515), vec2(215, 590));
   await expect(page.getByTestId('hud-shots')).toContainText('SHOTS 1');
   await page.getByTestId('stage-home-btn').click();
   await expect(workbench).toBeVisible();
+  await expect(page.getByTestId('nostalgia-backdrop')).toHaveAttribute('data-paused', 'false');
   await assertNoHorizontalOverflow(page);
 
   // 2. Lagori on Mobile 390x844

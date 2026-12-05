@@ -7,7 +7,7 @@ import type {
 
 const STORAGE_KEY = 'gully_legends_v1';
 const DEFAULT_STRIKER_ID = 'classic-kanche';
-const MAX_RECENT_GAMES = 4;
+const MAX_RECENT_GAMES = 5;
 
 function normalizeStringList(value: unknown, maxItems?: number): string[] {
   if (!Array.isArray(value)) {
@@ -52,6 +52,9 @@ function createDefaultSaveData(): SaveData {
     gilliBestCombo: 0,
     bambaramBestWave: 0,
     bambaramBestKO: 0,
+    protocolBestTimeMs: null,
+    protocolBestScore: 0,
+    protocolCleared: false,
     strikers: {
       unlockedIds: [DEFAULT_STRIKER_ID],
       selectedId: DEFAULT_STRIKER_ID,
@@ -100,6 +103,9 @@ function cloneSaveData(data: SaveData): SaveData {
     gilliBestCombo: data.gilliBestCombo,
     bambaramBestWave: data.bambaramBestWave,
     bambaramBestKO: data.bambaramBestKO,
+    protocolBestTimeMs: data.protocolBestTimeMs,
+    protocolBestScore: data.protocolBestScore,
+    protocolCleared: data.protocolCleared,
     strikers: {
       unlockedIds: [...data.strikers.unlockedIds],
       selectedId: data.strikers.selectedId,
@@ -224,6 +230,14 @@ function normalizeSaveData(raw: unknown): SaveData {
     gilliBestCombo: nonNegativeInt(obj.gilliBestCombo, 0),
     bambaramBestWave: nonNegativeInt(obj.bambaramBestWave, 0),
     bambaramBestKO: nonNegativeInt(obj.bambaramBestKO, 0),
+    protocolBestTimeMs:
+      typeof obj.protocolBestTimeMs === 'number' &&
+      Number.isFinite(obj.protocolBestTimeMs) &&
+      obj.protocolBestTimeMs > 0
+        ? Math.max(100, Math.round(obj.protocolBestTimeMs))
+        : null,
+    protocolBestScore: nonNegativeInt(obj.protocolBestScore, 0),
+    protocolCleared: Boolean(obj.protocolCleared),
     strikers: {
       unlockedIds,
       selectedId,
@@ -497,6 +511,32 @@ export class StorageService implements IStorageService {
     const data = this.load();
     data.bambaramBestWave = Math.max(data.bambaramBestWave, nonNegativeInt(wave, 0));
     data.bambaramBestKO = Math.max(data.bambaramBestKO, nonNegativeInt(koCount, 0));
+    data.coins = Math.max(0, data.coins + nonNegativeInt(coinsEarned, 0));
+    this.save(data);
+    return data;
+  }
+
+  recordProtocolRun(
+    timeMs: number,
+    score: number,
+    cleared: boolean,
+    coinsEarned = 0,
+  ): SaveData {
+    const data = this.load();
+    data.protocolBestScore = Math.max(data.protocolBestScore, nonNegativeInt(score, 0));
+    if (cleared) {
+      data.protocolCleared = true;
+      const cleanTime =
+        typeof timeMs === 'number' && Number.isFinite(timeMs) && timeMs > 0
+          ? Math.max(100, Math.round(timeMs))
+          : null;
+      if (cleanTime !== null) {
+        data.protocolBestTimeMs =
+          data.protocolBestTimeMs === null
+            ? cleanTime
+            : Math.min(data.protocolBestTimeMs, cleanTime);
+      }
+    }
     data.coins = Math.max(0, data.coins + nonNegativeInt(coinsEarned, 0));
     this.save(data);
     return data;

@@ -70,6 +70,7 @@ export class BambaramGame implements MountedGameSession {
 
   private humCooldownSec = 0;
   private runEndedHandled = false;
+  private lastReportedWave = 0;
   private lastHudKey = '';
   private rafId = 0;
   private lastFrameMs = 0;
@@ -139,8 +140,11 @@ export class BambaramGame implements MountedGameSession {
     this.activePointerId = null;
     this.isPointerDragging = false;
     this.bashTriggeredOnDown = false;
+    this.lastWaveTapMs = -1000;
+    this.lastWaveTapPos = { x: 0, y: 0 };
     this.humCooldownSec = 0;
     this.runEndedHandled = false;
+    this.lastReportedWave = 0;
     this.lastHudKey = '';
 
     this.analyticsBuf.trackEvent('game_started', {
@@ -225,7 +229,13 @@ export class BambaramGame implements MountedGameSession {
   };
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    if (this.destroyed) return;
+    if (
+      this.destroyed ||
+      this.runEndedHandled ||
+      this.state.phase === 'game-over'
+    ) {
+      return;
+    }
     if (this.activePointerId !== null) return;
     if (e.isPrimary === false) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
@@ -264,8 +274,7 @@ export class BambaramGame implements MountedGameSession {
         nowMs - this.lastWaveTapMs <= 320 &&
         dist(pos, this.lastWaveTapPos) <= 44
       ) {
-        this.executeNailBash(pos);
-        this.bashTriggeredOnDown = true;
+        this.bashTriggeredOnDown = this.executeNailBash(pos);
       }
       return;
     }
@@ -297,7 +306,11 @@ export class BambaramGame implements MountedGameSession {
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (this.destroyed || e.pointerId !== this.activePointerId) return;
     this.releasePointer(e.pointerId);
-    const pos = this.toVirtualCoords(e) ?? this.whipAnchor;
+    const fallbackPos =
+      this.state.phase === 'wave-active'
+        ? this.lastWaveMovePos
+        : this.whipAnchor;
+    const pos = this.toVirtualCoords(e) ?? fallbackPos;
     this.activePointerId = null;
 
     if (this.state.phase === 'whip-launch' && this.whipState?.isDragging) {
@@ -347,9 +360,7 @@ export class BambaramGame implements MountedGameSession {
   private updateWhipState(pos: Vec2): void {
     const delta = sub(pos, this.whipAnchor);
     const pullDist = Math.hypot(delta.x, delta.y);
-    const nowMs =
-      typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const elapsedMs = nowMs - this.whipDownMs;
+    const elapsedMs = this.nowMs() - this.whipDownMs;
     const quickSwipeSpeed =
       elapsedMs >= 18 && elapsedMs <= 260
         ? pullDist / (elapsedMs / 1000)
@@ -567,8 +578,15 @@ export class BambaramGame implements MountedGameSession {
           `WAVE CLEAR! +${ev.coinsAwarded}🪙`,
           '#ffd966',
         );
+        this.reportRoundComplete(ev.wave);
       }
     }
+  }
+
+  private reportRoundComplete(wave: number): void {
+    if (wave <= this.lastReportedWave) return;
+    this.lastReportedWave = wave;
+    this.context.onRoundComplete?.('bambaram');
   }
 
   private finishRun(): void {
@@ -603,6 +621,7 @@ export class BambaramGame implements MountedGameSession {
       updatedSave.bambaramBestKO,
       updatedSave.bambaramBestWave,
     );
+    this.reportRoundComplete(this.state.wave);
   }
 
   private syncHud(force: boolean): void {

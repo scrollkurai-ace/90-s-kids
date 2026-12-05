@@ -99,6 +99,7 @@ export class LagoriOverlay implements ILagoriOverlay {
   }
 
   public updateHud(snapshot: LagoriSnapshot, muted: boolean): void {
+    if (this.destroyed) return;
     const key = [
       snapshot.phase,
       snapshot.wave,

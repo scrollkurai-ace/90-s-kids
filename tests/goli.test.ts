@@ -6,13 +6,20 @@ import {
   clonePhysicsWorld,
   isWorldSettled,
   launchStriker,
+  MAX_SHOT_TIMER_SEC,
   stepPhysicsSubstep,
 } from '../src/engine/physics';
 import { StorageService } from '../src/engine/storage';
-import type { IAudioEngine, PhysicsEvent, PhysicsWorld, Vec2 } from '../src/engine/types';
+import type {
+  IAudioEngine,
+  PhysicsEvent,
+  PhysicsWorld,
+  StreetGameId,
+  Vec2,
+} from '../src/engine/types';
 import { MAX_SHOT_SPEED } from '../src/engine/types';
 import { GoliGame } from '../src/games/goli/GoliGame';
-import type { IGoliOverlays } from '../src/ui/contracts';
+import type { GoliOverlayCallbacks, IGoliOverlays } from '../src/ui/contracts';
 import { chooseRivalShot } from '../src/games/goli/ai';
 import {
   buildDailyShareText,
@@ -37,6 +44,7 @@ import {
   getRemainingTargetCount,
   prepareTurnStriker,
   spawnRajaGoli,
+  syncPlayerStrikerSpec,
   TARGET_MARBLE_RADIUS,
 } from '../src/games/goli/rules';
 import { getStrikerById, STRIKERS } from '../src/games/goli/strikers';
@@ -1136,5 +1144,515 @@ describe('GoliGame First-Launch Hint & Destroy Lifecycle', () => {
       if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
       else delete scope.cancelAnimationFrame;
     }
+  });
+});
+
+describe('GoliGame onRoundComplete, Striker Sync & Physics Safety', () => {
+  interface ShotPlanStep {
+    launchX: number;
+    angle: number;
+    power: number;
+  }
+
+  function findWinningPlan(
+    baseWorld: PhysicsWorld,
+    maxShots: number,
+    preserveSpotOnScore: boolean,
+  ): ShotPlanStep[] | null {
+    const startRemaining = getRemainingTargetCount(baseWorld);
+    if (startRemaining === 0) return [];
+
+    interface PlanNode {
+      world: PhysicsWorld;
+      remaining: number;
+      preserveSpot: boolean;
+      steps: ShotPlanStep[];
+    }
+
+    let beam: PlanNode[] = [
+      { world: baseWorld, remaining: startRemaining, preserveSpot: false, steps: [] },
+    ];
+
+    for (let depth = 0; depth < maxShots; depth++) {
+      const nextNodes: PlanNode[] = [];
+      for (const node of beam) {
+        const targets = node.world.marbles.filter(
+          (m) => !m.removed && (m.kind === 'target' || m.kind === 'raja'),
+        );
+        const arc = node.world.zones.launchArc;
+        const currentStriker = node.world.marbles.find((m) => m.id === 'player-striker');
+        const xSpots = node.preserveSpot && currentStriker
+          ? [currentStriker.pos.x]
+          : [(arc.minX + arc.maxX) * 0.5, 125, 235, arc.minX + 36, arc.maxX - 36];
+
+        for (const power of [1.0, 0.85]) {
+          const speed = power * MAX_SHOT_SPEED;
+          for (const launchX of xSpots) {
+            const startPos = node.preserveSpot && currentStriker
+              ? { x: currentStriker.pos.x, y: currentStriker.pos.y }
+              : vec2(launchX, arc.y);
+            const angles = new Set<number>();
+
+            for (const t of targets) {
+              const base = Math.atan2(t.pos.y - startPos.y, t.pos.x - startPos.x);
+              angles.add(base);
+              angles.add(base - 0.055);
+              angles.add(base + 0.055);
+
+              const mL = vec2(2 * 22.5 - t.pos.x, t.pos.y);
+              const mR = vec2(2 * 337.5 - t.pos.x, t.pos.y);
+              angles.add(Math.atan2(mL.y - startPos.y, mL.x - startPos.x));
+              angles.add(Math.atan2(mR.y - startPos.y, mR.x - startPos.x));
+            }
+
+            if (targets.length >= 2) {
+              const cx = targets.reduce((s, m) => s + m.pos.x, 0) / targets.length;
+              const cy = targets.reduce((s, m) => s + m.pos.y, 0) / targets.length;
+              angles.add(Math.atan2(cy - startPos.y, cx - startPos.x));
+            }
+
+            for (const angle of angles) {
+              const sim = clonePhysicsWorld(node.world);
+              prepareTurnStriker(
+                sim,
+                'player',
+                'classic-kanche',
+                undefined,
+                node.preserveSpot ? undefined : launchX,
+                node.preserveSpot,
+              );
+              const events = runShotToSettle(
+                sim,
+                'player-striker',
+                vec2(Math.cos(angle) * speed, Math.sin(angle) * speed),
+                760,
+              );
+              if (events.some((e) => e.type === 'scratch')) continue;
+
+              const rem = getRemainingTargetCount(sim);
+              const nextSteps = [...node.steps, { launchX, angle, power }];
+              if (rem === 0) return nextSteps;
+              if (rem < node.remaining) {
+                nextNodes.push({
+                  world: sim,
+                  remaining: rem,
+                  preserveSpot: preserveSpotOnScore,
+                  steps: nextSteps,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (nextNodes.length === 0) return null;
+      nextNodes.sort((a, b) => a.remaining - b.remaining);
+      beam = nextNodes.slice(0, 3);
+    }
+
+    return null;
+  }
+
+  function withGoliHarness(
+    fn: (harness: {
+      storage: StorageService;
+      roundCompleteCalls: StreetGameId[];
+      mountGame: (mode: 'rival' | 'daily' | 'endless', rivalId?: string) => GoliGame;
+      getCallbacks: () => GoliOverlayCallbacks;
+      stepFrames: (count: number, dtMs?: number) => void;
+      stepUntil: (pred: () => boolean, maxFrames?: number) => boolean;
+      fireShot: (angle: number, power: number, launchX?: number) => void;
+    }) => void,
+  ): void {
+    const scope = globalThis as unknown as {
+      document?: unknown;
+      requestAnimationFrame?: (cb: FrameRequestCallback) => number;
+      cancelAnimationFrame?: (id: number) => void;
+      performance?: { now: () => number };
+    };
+    const hadDocument = Object.prototype.hasOwnProperty.call(scope, 'document');
+    const prevDocument = scope.document;
+    const hadRaf = Object.prototype.hasOwnProperty.call(scope, 'requestAnimationFrame');
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = Object.prototype.hasOwnProperty.call(scope, 'cancelAnimationFrame');
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let activeGame: GoliGame | null = null;
+    try {
+      type PointerListener = (event: PointerEvent) => void;
+      const listeners = new Map<string, Set<PointerListener>>();
+      const activeRafs = new Map<number, FrameRequestCallback>();
+      let nextRafId = 1;
+      let simNowMs =
+        typeof performance !== 'undefined' ? performance.now() + 16 : 1000;
+      let capturedCallbacks: GoliOverlayCallbacks | null = null;
+      const roundCompleteCalls: StreetGameId[] = [];
+
+      const stubCanvas = {
+        className: '',
+        width: 0,
+        height: 0,
+        style: {} as Record<string, string>,
+        setAttribute() {},
+        getAttribute: () => null,
+        getContext: () => null,
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 360,
+          bottom: 640,
+          width: 360,
+          height: 640,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+        addEventListener(type: string, fnListener: PointerListener) {
+          const set = listeners.get(type) ?? new Set<PointerListener>();
+          set.add(fnListener);
+          listeners.set(type, set);
+        },
+        removeEventListener(type: string, fnListener: PointerListener) {
+          listeners.get(type)?.delete(fnListener);
+        },
+        setPointerCapture() {},
+        hasPointerCapture: () => false,
+        releasePointerCapture() {},
+        remove() {},
+      };
+
+      const stubContainer = {
+        appendChild: (child: unknown) => child,
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) => (tag === 'canvas' ? stubCanvas : {}),
+      };
+      scope.requestAnimationFrame = (cb: FrameRequestCallback) => {
+        const id = nextRafId++;
+        activeRafs.set(id, cb);
+        return id;
+      };
+      scope.cancelAnimationFrame = (id: number) => {
+        activeRafs.delete(id);
+      };
+
+      const stubAudio: IAudioEngine = {
+        unlock() {},
+        setMuted() {},
+        isMuted: () => true,
+        playMarbleClack() {},
+        playObstacleHit() {},
+        playChalkScrape() {},
+        playFlickLaunch() {},
+        playRingExit() {},
+        playScratchFoul() {},
+        playSuddenDeathHeartbeat() {},
+        playVictoryFanfare() {},
+        playDefeatTone() {},
+        playUiTap() {},
+        playStoneShatter() {},
+        playStoneStack() {},
+        playWoodCrack() {},
+        playTopSpinHum() {},
+        playMetalClash() {},
+        playWhoosh() {},
+      };
+
+      const stubOverlays: IGoliOverlays = {
+        updateSnapshot() {},
+        showQuip() {},
+        hideQuip() {},
+        showMatchEnd() {},
+        hideMatchEnd() {},
+        openDailyShare() {},
+        destroy() {},
+      };
+
+      const storage = new StorageService('test_goli_round_complete_harness', null);
+      storage.markTutorialSeen();
+
+      const dispatchPointer = (
+        type: 'pointerdown' | 'pointermove' | 'pointerup',
+        clientX: number,
+        clientY: number,
+      ) => {
+        const event = {
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          pointerType: 'mouse',
+          clientX,
+          clientY,
+        } as unknown as PointerEvent;
+        for (const listener of listeners.get(type) ?? []) {
+          listener(event);
+        }
+      };
+
+      const stepFrames = (count: number, dtMs = 16) => {
+        for (let i = 0; i < count; i++) {
+          const entries = Array.from(activeRafs.entries());
+          activeRafs.clear();
+          simNowMs += dtMs;
+          for (const [, cb] of entries) {
+            cb(simNowMs);
+          }
+        }
+      };
+
+      const stepUntil = (pred: () => boolean, maxFrames = 800): boolean => {
+        for (let i = 0; i < maxFrames; i++) {
+          if (pred()) return true;
+          stepFrames(1, 16);
+        }
+        return pred();
+      };
+
+      const fireShot = (angle: number, power: number, launchX?: number) => {
+        if (launchX !== undefined && Math.abs(launchX - 180) > 25) {
+          dispatchPointer('pointerdown', launchX, 515);
+          dispatchPointer('pointerup', launchX, 515);
+        }
+        const pull = Math.max(14, Math.min(95, power * 95));
+        const dragX = 180 - Math.cos(angle) * pull;
+        const dragY = 260 - Math.sin(angle) * pull;
+        dispatchPointer('pointerdown', 180, 260);
+        dispatchPointer('pointermove', dragX, dragY);
+        dispatchPointer('pointerup', dragX, dragY);
+      };
+
+      const mountGame = (
+        mode: 'rival' | 'daily' | 'endless',
+        rivalId = 'bunty',
+      ): GoliGame => {
+        activeGame?.destroy();
+        listeners.clear();
+        activeRafs.clear();
+        activeGame = new GoliGame({
+          context: {
+            container: stubContainer,
+            audio: stubAudio,
+            storage,
+            mode,
+            rivalId,
+            onExitToHub: () => {},
+            onOpenLocker: () => {},
+            onRoundComplete: (gameId) => {
+              roundCompleteCalls.push(gameId);
+            },
+          },
+          overlayFactory: (_container, callbacks) => {
+            capturedCallbacks = callbacks;
+            return stubOverlays;
+          },
+        });
+        return activeGame;
+      };
+
+      fn({
+        storage,
+        roundCompleteCalls,
+        mountGame,
+        getCallbacks: () => capturedCallbacks!,
+        stepFrames,
+        stepUntil,
+        fireShot,
+      });
+    } finally {
+      (activeGame as GoliGame | null)?.destroy();
+      if (hadDocument) scope.document = prevDocument;
+      else delete scope.document;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
+    }
+  }
+
+  it('fires onRoundComplete("goli") once on Rival match completion and never double-fires on rematch or restart', () => {
+    withGoliHarness((h) => {
+      const game = h.mountGame('rival', 'bunty');
+      h.getCallbacks().onDismissIntro();
+      expect(game.getSnapshot().phase).toBe('player-aim');
+
+      // Mid-match restart does NOT report round completion
+      h.getCallbacks().onRestart();
+      expect(h.roundCompleteCalls).toEqual([]);
+      h.getCallbacks().onDismissIntro();
+
+      // Play turns until Rival #1 match concludes cleanly
+      const fanAngles = [-Math.PI / 2, -1.72, -1.42, -1.63, -1.51];
+      let shotIdx = 0;
+      const finished = h.stepUntil(() => {
+        const snap = game.getSnapshot();
+        if (snap.phase === 'match-end') return true;
+        if (snap.phase === 'intro' || snap.phase === 'sudden-death-banner') {
+          h.stepFrames(100, 16);
+          return game.getSnapshot().phase === 'match-end';
+        }
+        if (snap.phase === 'player-aim' && snap.turn === 'player') {
+          const angle = fanAngles[shotIdx % fanAngles.length];
+          shotIdx += 1;
+          h.fireShot(angle, 1.0);
+        }
+        return false;
+      }, 6000);
+
+      expect(finished).toBe(true);
+      expect(game.getSnapshot().phase).toBe('match-end');
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+
+      // Clicking Rematch resets the match without firing onRoundComplete again
+      h.getCallbacks().onRestart();
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+
+      // Destroying mid-rematch does not fire onRoundComplete
+      game.destroy();
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+    });
+  });
+
+  it('fires onRoundComplete("goli") once on Daily solve and once on Daily out-of-shots loss without double-firing on retry', () => {
+    withGoliHarness((h) => {
+      const puzzle = getDailyPuzzle(getLocalDateKey());
+      const plan = findWinningPlan(
+        createDailyWorld(puzzle, 'classic-kanche'),
+        puzzle.maxShots,
+        false,
+      );
+      expect(plan).not.toBeNull();
+
+      const game = h.mountGame('daily');
+      expect(game.getSnapshot().phase).toBe('player-aim');
+
+      for (const step of plan!) {
+        expect(game.getSnapshot().phase).toBe('player-aim');
+        h.fireShot(step.angle, step.power, step.launchX);
+        const settled = h.stepUntil(
+          () => game.getSnapshot().phase !== 'simulating',
+          900,
+        );
+        expect(settled).toBe(true);
+      }
+
+      expect(game.getSnapshot().phase).toBe('match-end');
+      expect(game.getSnapshot().winner).toBe('player');
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+
+      // Retry Puzzle resets guard without double-firing
+      h.getCallbacks().onRestart();
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+      expect(game.getSnapshot().phase).toBe('player-aim');
+
+      // Exhaust all 3 shots with weak sideways flicks -> out-of-shots loss fires once more
+      for (let i = 0; i < puzzle.maxShots; i++) {
+        expect(game.getSnapshot().phase).toBe('player-aim');
+        h.fireShot(Math.PI, 0.2);
+        h.stepUntil(() => game.getSnapshot().phase !== 'simulating', 600);
+      }
+
+      expect(game.getSnapshot().phase).toBe('match-end');
+      expect(game.getSnapshot().winner).toBe('ai');
+      expect(h.roundCompleteCalls).toEqual(['goli', 'goli']);
+    });
+  });
+
+  it('fires onRoundComplete("goli") once on Endless board clear and once on run-end without double-firing', () => {
+    withGoliHarness((h) => {
+      const round1Plan = findWinningPlan(
+        createEndlessWorld(createEndlessRoundSpec(1), 'classic-kanche'),
+        5,
+        true,
+      );
+      expect(round1Plan).not.toBeNull();
+
+      const game = h.mountGame('endless');
+      expect(game.getSnapshot().phase).toBe('player-aim');
+
+      // Clear Endless Round 1 -> fires onRoundComplete once immediately on board clear
+      for (const step of round1Plan!) {
+        expect(game.getSnapshot().phase).toBe('player-aim');
+        h.fireShot(step.angle, step.power, step.launchX);
+        const settled = h.stepUntil(
+          () => game.getSnapshot().phase !== 'simulating',
+          900,
+        );
+        expect(settled).toBe(true);
+      }
+
+      expect(game.getSnapshot().endlessStreak).toBe(1);
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+
+      // Advance past ENDLESS_CLEAR_BANNER_MS into Round 2 -> count remains 1
+      const enteredRound2 = h.stepUntil(
+        () => game.getSnapshot().phase === 'player-aim',
+        200,
+      );
+      expect(enteredRound2).toBe(true);
+      expect(h.roundCompleteCalls).toEqual(['goli']);
+
+      // Lose all 3 hearts on Round 2 -> finishMatch('ai') fires onRoundComplete once for Round 2
+      for (let i = 0; i < 3; i++) {
+        expect(game.getSnapshot().phase).toBe('player-aim');
+        h.fireShot(Math.PI, 0.2);
+        h.stepUntil(() => game.getSnapshot().phase !== 'simulating', 600);
+      }
+
+      expect(game.getSnapshot().phase).toBe('match-end');
+      expect(game.getSnapshot().winner).toBe('ai');
+      expect(game.getSnapshot().endlessStreak).toBe(1);
+      expect(h.roundCompleteCalls).toEqual(['goli', 'goli']);
+
+      // Play Again resets guard without firing onRoundComplete
+      h.getCallbacks().onRestart();
+      expect(h.roundCompleteCalls).toEqual(['goli', 'goli']);
+
+      // Losing all 3 hearts on Round 1 (0 streak) still reports once at run-end
+      for (let i = 0; i < 3; i++) {
+        expect(game.getSnapshot().phase).toBe('player-aim');
+        h.fireShot(Math.PI, 0.2);
+        h.stepUntil(() => game.getSnapshot().phase !== 'simulating', 600);
+      }
+      expect(game.getSnapshot().phase).toBe('match-end');
+      expect(game.getSnapshot().endlessStreak).toBe(0);
+      expect(h.roundCompleteCalls).toEqual(['goli', 'goli', 'goli']);
+    });
+  });
+
+  it('syncs striker traits via syncPlayerStrikerSpec and enforces bottle-cap speed cap + 5.5s/6.0s anti-softlock settle', () => {
+    const bunty = getRivalById('bunty');
+    const world = createRivalWorld(bunty, 'classic-kanche');
+    syncPlayerStrikerSpec(world, 'soda-banta');
+    const striker = world.marbles.find((m) => m.id === 'player-striker')!;
+    const soda = getStrikerById('soda-banta');
+    expect(striker.radius).toBe(soda.radius);
+    expect(striker.mass).toBe(soda.mass);
+    expect(striker.restitution).toBe(soda.restitution);
+    expect(striker.glide).toBe(soda.glide);
+    expect(striker.spinFactor).toBe(soda.spinFactor);
+
+    // Bottle-cap bounce speed stays <= MAX_SHOT_SPEED and shot hard-settles by 6.0s
+    const round2World = createEndlessWorld(createEndlessRoundSpec(2), 'soda-banta');
+    const cap = round2World.obstacles.find((o) => o.kind === 'bottlecap')!;
+    expect(cap).toBeDefined();
+    const s = round2World.marbles.find((m) => m.id === 'player-striker')!;
+    s.pos = { x: cap.pos.x, y: cap.pos.y + cap.radius! + s.radius + 10 };
+    launchStriker(round2World, 'player-striker', vec2(0, -MAX_SHOT_SPEED));
+
+    let maxObservedSpeed = 0;
+    for (let step = 0; step < Math.ceil((MAX_SHOT_TIMER_SEC + 0.7) * 120); step++) {
+      stepPhysicsSubstep(round2World);
+      for (const m of round2World.marbles) {
+        if (m.removed) continue;
+        const spd = Math.hypot(m.vel.x, m.vel.y);
+        if (spd > maxObservedSpeed) maxObservedSpeed = spd;
+      }
+      if (isWorldSettled(round2World)) break;
+    }
+
+    expect(maxObservedSpeed).toBeLessThanOrEqual(MAX_SHOT_SPEED + 1e-6);
+    expect(isWorldSettled(round2World)).toBe(true);
+    expect(round2World.elapsedShotTime).toBeLessThanOrEqual(6.0 + 1 / 120);
   });
 });

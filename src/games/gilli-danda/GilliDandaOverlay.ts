@@ -127,6 +127,7 @@ export class GilliDandaOverlay implements IGilliDandaOverlay {
   }
 
   public updateHud(snapshot: GilliHudSnapshot, muted: boolean): void {
+    if (this.destroyed) return;
     if (this.lastMuted !== muted) {
       this.lastMuted = muted;
       this.muteBtn.textContent = muted ? '🔇' : '🔊';
@@ -489,7 +490,9 @@ export class GilliDandaOverlay implements IGilliDandaOverlay {
 
     if (typeof window !== 'undefined') {
       this.toastTimer = window.setTimeout(() => {
-        toast.remove();
+        if (!this.destroyed) {
+          toast.remove();
+        }
         this.toastTimer = null;
       }, 1800);
     }

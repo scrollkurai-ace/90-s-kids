@@ -2,6 +2,7 @@ import './styles/main.css';
 import { analytics, createPostHogForwarder } from './engine/analytics';
 import { createAudioEngine } from './engine/audio';
 import { JuiceManager } from './engine/juice';
+import { livePulse } from './engine/livePulse';
 import { storage } from './engine/storage';
 import type { StreetGameId } from './engine/types';
 import type { MountedGameSession } from './games/gameRegistry';
@@ -14,6 +15,7 @@ import {
   WORKBENCH_GAMES,
 } from './hub/gameCatalog';
 import { HomeWorkbench, type LaunchSource } from './hub/HomeWorkbench';
+import { createNostalgiaBackdrop } from './hub/NostalgiaBackdrop';
 import { escapeHtml } from './ui/ComicDialogue';
 import { CommandPalette, type CommandPaletteAction } from './ui/CommandPalette';
 import { MarbleLockerModal } from './ui/MarbleLockerModal';
@@ -86,6 +88,7 @@ function boot(): void {
   window.addEventListener('keydown', unlockOnce, { once: true, capture: true });
 
   const lockerModal = new MarbleLockerModal(appRoot, storage, audio);
+  const backdrop = createNostalgiaBackdrop(document.body);
   let lockerOpen = false;
   let activeHome: HomeWorkbench | null = null;
   let activeSession: MountedGameSession | null = null;
@@ -128,6 +131,17 @@ function boot(): void {
     activeHome?.refresh();
   };
 
+  const toggleAmbience = (): void => {
+    audio.unlock();
+    const nextOn = audio.toggleEveningAmbience?.() ?? false;
+    if (nextOn && audio.isMuted()) {
+      storage.setMuted(false);
+    }
+    audio.playUiTap();
+    syncStageMuteButton();
+    activeHome?.refresh();
+  };
+
   const openLocker = (): void => {
     lockerOpen = true;
     lockerModal.open(
@@ -164,6 +178,8 @@ function boot(): void {
   const showHome = (): void => {
     unmountGame();
     closeLocker(false);
+    backdrop.resume();
+    audio.setEveningAmbiencePaused?.(false);
     if (!activeHome) {
       activeHome = new HomeWorkbench(appRoot, storage, audio, {
         onLaunchGame: (gameId, source, options) => {
@@ -171,6 +187,12 @@ function boot(): void {
         },
         onOpenLocker: openLocker,
         onToggleMute: toggleMute,
+        onToggleAmbience: toggleAmbience,
+        onStoryMoodChange: (mood) => backdrop.setMood(mood.moodId, {
+          id: mood.moodId,
+          duskHue: mood.duskHue,
+          lampIntensity: mood.lampIntensity,
+        }),
         onOpenCommandPalette: () => commandPalette.open(),
       });
     } else {
@@ -201,6 +223,8 @@ function boot(): void {
       activeHome = null;
     }
     unmountGame();
+    backdrop.pause();
+    audio.setEveningAmbiencePaused?.(true);
 
     const stageViewport = document.createElement('div');
     stageViewport.className = 'play-stage-viewport';
@@ -298,6 +322,9 @@ function boot(): void {
       onExitToHub: showHome,
       onOpenLocker: openLocker,
       onStartEndless: () => launchGame('goli', 'card', { mode: 'endless' }),
+      onRoundComplete: (completedGameId) => {
+        void livePulse.recordRoundComplete(completedGameId);
+      },
     });
 
     const canvas = stage.querySelector('canvas');
@@ -495,8 +522,18 @@ function boot(): void {
 
   window.addEventListener('keydown', handleGlobalKeyDown, true);
 
+  const stopPulseOnUnload = (): void => {
+    livePulse.stopHeartbeat();
+    audio.stopEveningAmbience?.();
+    backdrop.destroy();
+  };
+  window.addEventListener('beforeunload', stopPulseOnUnload);
+  window.addEventListener('pagehide', stopPulseOnUnload);
+
   // Default Home Landing: always boot into HomeWorkbench (keep !tutorialSeen active inside Goli)
   showHome();
+  void livePulse.pingVisit();
+  livePulse.startHeartbeat();
 }
 
 boot();

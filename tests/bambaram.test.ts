@@ -6,6 +6,7 @@ import type { IAudioEngine } from '../src/engine/types';
 import { BambaramGame } from '../src/games/bambaram/BambaramGame';
 import {
   BambaramOverlays,
+  type BambaramOverlayCallbacks,
   type IBambaramOverlays,
 } from '../src/games/bambaram/BambaramOverlays';
 import { BAMBARAM_GAME_MODULE } from '../src/games/bambaram/index';
@@ -34,6 +35,7 @@ import {
   SWEET_SPOT_MAX,
   SWEET_SPOT_MIN,
   WOBBLE_RPM_THRESHOLD,
+  type BambaramEvent,
 } from '../src/games/bambaram/types';
 
 function createSpyAudio(): {
@@ -867,6 +869,266 @@ describe('BambaramGame Integration, Persistence & Analytics', () => {
       game = null;
     } finally {
       overlays?.destroy();
+      game?.destroy();
+      if (hadDocument) scope.document = prevDocument;
+      else delete scope.document;
+      if (hadWindow) scope.window = prevWindow;
+      else delete scope.window;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
+    }
+  });
+
+  it('wires context.onRoundComplete on wave-clear and finishRun() without double-firing or firing on mid-wave restart/exit', () => {
+    const scope = globalThis as unknown as {
+      document?: unknown;
+      window?: unknown;
+      requestAnimationFrame?: unknown;
+      cancelAnimationFrame?: unknown;
+    };
+    const hadDocument = Object.prototype.hasOwnProperty.call(scope, 'document');
+    const prevDocument = scope.document;
+    const hadWindow = Object.prototype.hasOwnProperty.call(scope, 'window');
+    const prevWindow = scope.window;
+    const hadRaf = Object.prototype.hasOwnProperty.call(scope, 'requestAnimationFrame');
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = Object.prototype.hasOwnProperty.call(scope, 'cancelAnimationFrame');
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let game: BambaramGame | null = null;
+
+    try {
+      type PointerListener = (event: PointerEvent) => void;
+      const canvasListeners = new Map<string, Set<PointerListener>>();
+      let rafCallback: ((t: number) => void) | null = null;
+      const invokeRaf = (time: number): void => {
+        rafCallback?.(time);
+      };
+      let nextRafId = 1;
+
+      const stubCanvas = {
+        className: '',
+        width: 0,
+        height: 0,
+        style: {} as Record<string, string>,
+        setAttribute() {},
+        getAttribute: () => null,
+        getContext: () => null,
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 360,
+          bottom: 640,
+          width: 360,
+          height: 640,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+        addEventListener(type: string, fn: PointerListener) {
+          const set = canvasListeners.get(type) ?? new Set<PointerListener>();
+          set.add(fn);
+          canvasListeners.set(type, set);
+        },
+        removeEventListener(type: string, fn: PointerListener) {
+          canvasListeners.get(type)?.delete(fn);
+        },
+        setPointerCapture() {},
+        hasPointerCapture: () => false,
+        releasePointerCapture() {},
+        remove() {},
+      };
+
+      const stubContainer = {
+        appendChild(child: unknown) {
+          return child;
+        },
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) => (tag === 'canvas' ? stubCanvas : {}),
+      };
+      scope.window = {
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      scope.requestAnimationFrame = (cb: (t: number) => void) => {
+        rafCallback = cb;
+        return nextRafId++;
+      };
+      scope.cancelAnimationFrame = () => {};
+
+      const storage = new StorageService('test_bambaram_round_complete', null);
+      const { audio } = createSpyAudio();
+      const completedRounds: string[] = [];
+      let overlayCallbacks: BambaramOverlayCallbacks | null = null;
+
+      const stubOverlays: IBambaramOverlays = {
+        updateHud() {},
+        showEndOfRun() {},
+        hideEndOfRun() {},
+        destroy() {},
+      };
+
+      game = new BambaramGame({
+        context: {
+          container: stubContainer,
+          audio,
+          storage,
+          mode: 'endless',
+          onExitToMap: () => {},
+          onExitToHub: () => {},
+          onOpenLocker: () => {},
+          onRoundComplete: (gameId) => {
+            completedRounds.push(gameId);
+          },
+        },
+        overlayFactory: (_parent, callbacks) => {
+          overlayCallbacks = callbacks;
+          return stubOverlays;
+        },
+      });
+
+      const dispatchWhipLaunch = () => {
+        const dispatch = (
+          type: 'pointerdown' | 'pointermove' | 'pointerup',
+          clientX: number,
+          clientY: number,
+        ) => {
+          const event = {
+            pointerId: 1,
+            isPrimary: true,
+            button: 0,
+            pointerType: 'mouse',
+            clientX,
+            clientY,
+          } as unknown as PointerEvent;
+          for (const fn of canvasListeners.get(type) ?? []) {
+            fn(event);
+          }
+        };
+        dispatch('pointerdown', 180, 520);
+        dispatch('pointermove', 180, 600);
+        dispatch('pointerup', 180, 600);
+      };
+
+      const gameInternals = game as unknown as {
+        handleSimEvents: (events: BambaramEvent[]) => void;
+        finishRun: () => void;
+      };
+
+      // 1. Wave 1 clear fires onRoundComplete('bambaram') once
+      dispatchWhipLaunch();
+      let state = game.getState();
+      state.rivals[0].pos = { x: ARENA_CENTER.x + ARENA_RADIUS + 8, y: ARENA_CENTER.y };
+      state.rivals[1].pos = { x: ARENA_CENTER.x - ARENA_RADIUS - 8, y: ARENA_CENTER.y };
+      let simNow = performance.now() + 30;
+      invokeRaf(simNow);
+
+      expect(state.phase).toBe('wave-clear');
+      expect(completedRounds).toEqual(['bambaram']);
+
+      // Repeated wave-clear event for the same wave does not double-fire
+      gameInternals.handleSimEvents([
+        {
+          type: 'wave-clear',
+          wave: 1,
+          coinsAwarded: 25,
+          totalCoins: 25,
+        },
+      ]);
+      expect(completedRounds).toEqual(['bambaram']);
+
+      // 2. Advance to Wave 2, re-launch, and lose Wave 2 via spin-out -> fires once more
+      advanceNextWave(state);
+      dispatchWhipLaunch();
+      state.player.pos = { x: ARENA_CENTER.x, y: ARENA_CENTER.y };
+      state.player.vel = { x: 0, y: 0 };
+      state.player.rpm = 0.02;
+      simNow += 30;
+      invokeRaf(simNow);
+
+      expect(state.phase).toBe('game-over');
+      expect(state.lossReason).toBe('spin-out');
+      expect(completedRounds).toEqual(['bambaram', 'bambaram']);
+
+      // Repeated finishRun() / spin-out trigger does not double-fire
+      gameInternals.finishRun();
+      gameInternals.handleSimEvents([
+        { type: 'spin-out', pos: { x: ARENA_CENTER.x, y: ARENA_CENTER.y } },
+      ]);
+      expect(completedRounds).toEqual(['bambaram', 'bambaram']);
+
+      // 3. Restarting resets the wave guard; clearing Wave 1 then restarting/exiting mid-Wave 2
+      // does NOT fire onRoundComplete for the aborted Wave 2
+      completedRounds.length = 0;
+      overlayCallbacks!.onRestart();
+      state = game.getState();
+      expect(state.wave).toBe(1);
+
+      dispatchWhipLaunch();
+      state.rivals[0].pos = { x: ARENA_CENTER.x + ARENA_RADIUS + 8, y: ARENA_CENTER.y };
+      state.rivals[1].pos = { x: ARENA_CENTER.x - ARENA_RADIUS - 8, y: ARENA_CENTER.y };
+      simNow += 30;
+      invokeRaf(simNow);
+      expect(completedRounds).toEqual(['bambaram']);
+
+      advanceNextWave(state);
+      dispatchWhipLaunch();
+      // Mid-wave 2 restart (calls flushMidRunRecordIfNeeded): no extra onRoundComplete
+      overlayCallbacks!.onRestart();
+      expect(completedRounds).toEqual(['bambaram']);
+
+      // 4. Losing Wave 1 directly via self ring-out fires once; exit mid-wave / destroy does not
+      completedRounds.length = 0;
+      dispatchWhipLaunch();
+      state = game.getState();
+      state.player.pos = { x: ARENA_CENTER.x + ARENA_RADIUS + 8, y: ARENA_CENTER.y };
+      simNow += 30;
+      invokeRaf(simNow);
+      expect(state.phase).toBe('game-over');
+      expect(state.lossReason).toBe('ring-out');
+      expect(completedRounds).toEqual(['bambaram']);
+
+      // Start fresh run, clear Wave 1, verify finishRun() on the already-cleared Wave 1 does not double-fire,
+      // then restart into a mid-wave 2 exit & destroy -> must not fire extra onRoundComplete
+      completedRounds.length = 0;
+      overlayCallbacks!.onRestart();
+      dispatchWhipLaunch();
+      state = game.getState();
+      state.rivals[0].pos = { x: ARENA_CENTER.x + ARENA_RADIUS + 8, y: ARENA_CENTER.y };
+      state.rivals[1].pos = { x: ARENA_CENTER.x - ARENA_RADIUS - 8, y: ARENA_CENTER.y };
+      simNow += 30;
+      invokeRaf(simNow);
+      expect(completedRounds).toEqual(['bambaram']);
+      gameInternals.finishRun();
+      expect(completedRounds).toEqual(['bambaram']);
+
+      // Mid-wave 1 exit -> must not fire onRoundComplete
+      completedRounds.length = 0;
+      overlayCallbacks!.onRestart();
+      dispatchWhipLaunch();
+      overlayCallbacks!.onBackToMap();
+      expect(completedRounds).toEqual([]);
+
+      // Mid-wave 2 exit & destroy -> must not fire extra onRoundComplete for wave 2
+      completedRounds.length = 0;
+      overlayCallbacks!.onRestart();
+      dispatchWhipLaunch();
+      state = game.getState();
+      state.rivals[0].pos = { x: ARENA_CENTER.x + ARENA_RADIUS + 8, y: ARENA_CENTER.y };
+      state.rivals[1].pos = { x: ARENA_CENTER.x - ARENA_RADIUS - 8, y: ARENA_CENTER.y };
+      simNow += 30;
+      invokeRaf(simNow);
+      advanceNextWave(state);
+      dispatchWhipLaunch();
+      overlayCallbacks!.onBackToMap();
+      game.destroy();
+      game = null;
+      expect(completedRounds).toEqual(['bambaram']);
+    } finally {
       game?.destroy();
       if (hadDocument) scope.document = prevDocument;
       else delete scope.document;

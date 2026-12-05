@@ -30,6 +30,19 @@ export class AudioEngine implements IAudioEngine {
   private lastSpinHumAtMs = -1000;
   private lastMetalClashAtMs = -1000;
   private lastWhooshAtMs = -1000;
+  private lastJumpAtMs = -1000;
+  private lastWhackAtMs = -1000;
+  private lastStaticAtMs = -1000;
+  private protocolThemeActive = false;
+  private protocolThemeSugarRush = false;
+  private protocolThemeTimer: number | null = null;
+  private protocolThemeStep = 0;
+  private eveningAmbienceEnabled = false;
+  private eveningAmbiencePaused = false;
+  private ambienceGain: GainNode | null = null;
+  private breezeSrc: AudioBufferSourceNode | null = null;
+  private breezeLfo: OscillatorNode | null = null;
+  private cricketTimer: number | null = null;
 
   constructor(initialMuted = false) {
     this.muted = initialMuted;
@@ -63,6 +76,31 @@ export class AudioEngine implements IAudioEngine {
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setValueAtTime(muted ? 0 : 0.85, now);
     }
+    this.syncAmbience();
+    this.syncProtocolThemeLoop();
+  }
+
+  public isEveningAmbienceOn(): boolean {
+    return this.eveningAmbienceEnabled;
+  }
+
+  public toggleEveningAmbience(): boolean {
+    this.eveningAmbienceEnabled = !this.eveningAmbienceEnabled;
+    if (this.eveningAmbienceEnabled) {
+      this.unlock();
+    }
+    this.syncAmbience();
+    return this.eveningAmbienceEnabled;
+  }
+
+  public setEveningAmbiencePaused(paused: boolean): void {
+    this.eveningAmbiencePaused = Boolean(paused);
+    this.syncAmbience();
+  }
+
+  public stopEveningAmbience(): void {
+    this.eveningAmbienceEnabled = false;
+    this.syncAmbience();
   }
 
   public isMuted(): boolean {
@@ -973,6 +1011,254 @@ export class AudioEngine implements IAudioEngine {
     });
   }
 
+  public playJump(): void {
+    if (this.muted) return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastJumpAtMs < 40) return;
+    this.lastJumpAtMs = nowMs;
+
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, {
+      type: 'square',
+      freqStart: 240,
+      freqEnd: 580,
+      gain: 0.11,
+      startTime: now,
+      duration: 0.11,
+      attack: 0.003,
+      lowpassHz: 2600,
+    });
+  }
+
+  public playDandaWhack(): void {
+    if (this.muted) return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastWhackAtMs < 45) return;
+    this.lastWhackAtMs = nowMs;
+
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, {
+      type: 'triangle',
+      freqStart: 390,
+      freqEnd: 130,
+      gain: 0.24,
+      startTime: now,
+      duration: 0.085,
+      attack: 0.002,
+      lowpassHz: 2400,
+    });
+    this.scheduleNoise(ctx, {
+      filterType: 'bandpass',
+      freqStart: 1300,
+      freqEnd: 2600,
+      q: 1.4,
+      gain: 0.16,
+      startTime: now,
+      duration: 0.065,
+      attack: 0.002,
+    });
+  }
+
+  public playIceStickPowerup(): void {
+    if (this.muted) return;
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      this.scheduleTone(ctx, {
+        type: 'square',
+        freqStart: freq,
+        freqEnd: freq * 1.03,
+        gain: 0.12,
+        startTime: now + idx * 0.052,
+        duration: 0.14,
+        attack: 0.004,
+        lowpassHz: 3400,
+      });
+    });
+  }
+
+  public playBellCheckpoint(): void {
+    if (this.muted) return;
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, {
+      type: 'sine',
+      freqStart: 880,
+      freqEnd: 880,
+      gain: 0.22,
+      startTime: now,
+      duration: 0.28,
+      attack: 0.002,
+    });
+    this.scheduleTone(ctx, {
+      type: 'triangle',
+      freqStart: 1318.5,
+      freqEnd: 1318.5,
+      gain: 0.14,
+      startTime: now + 0.06,
+      duration: 0.26,
+      attack: 0.002,
+    });
+  }
+
+  public playTvStaticHit(): void {
+    if (this.muted) return;
+    const nowMs = Date.now();
+    if (nowMs - this.lastStaticAtMs < 60) return;
+    this.lastStaticAtMs = nowMs;
+
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    this.scheduleNoise(ctx, {
+      filterType: 'highpass',
+      freqStart: 950,
+      freqEnd: 2900,
+      q: 0.9,
+      gain: 0.22,
+      startTime: now,
+      duration: 0.14,
+      attack: 0.002,
+    });
+    this.scheduleTone(ctx, {
+      type: 'sawtooth',
+      freqStart: 155,
+      freqEnd: 65,
+      gain: 0.16,
+      startTime: now,
+      duration: 0.15,
+      attack: 0.003,
+      lowpassHz: 850,
+    });
+  }
+
+  public playBossDefeat(): void {
+    if (this.muted) return;
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    this.scheduleNoise(ctx, {
+      filterType: 'lowpass',
+      freqStart: 1900,
+      freqEnd: 180,
+      q: 1.2,
+      gain: 0.26,
+      startTime: now,
+      duration: 0.34,
+      attack: 0.004,
+    });
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    fanfare.forEach((freq, idx) => {
+      this.scheduleTone(ctx, {
+        type: 'square',
+        freqStart: freq,
+        freqEnd: freq,
+        gain: 0.13,
+        startTime: now + 0.14 + idx * 0.075,
+        duration: 0.24,
+        attack: 0.005,
+        lowpassHz: 3200,
+      });
+    });
+  }
+
+  public startProtocolTheme(sugarRush = false): void {
+    this.protocolThemeActive = true;
+    this.protocolThemeSugarRush = Boolean(sugarRush);
+    if (this.protocolThemeActive) {
+      this.unlock();
+    }
+    this.syncProtocolThemeLoop();
+  }
+
+  public setProtocolThemeTempo(sugarRush: boolean): void {
+    const next = Boolean(sugarRush);
+    if (this.protocolThemeSugarRush === next) return;
+    this.protocolThemeSugarRush = next;
+    if (this.protocolThemeActive) {
+      this.stopProtocolThemeTimer();
+      this.syncProtocolThemeLoop();
+    }
+  }
+
+  public stopProtocolTheme(): void {
+    this.protocolThemeActive = false;
+    this.protocolThemeSugarRush = false;
+    this.stopProtocolThemeTimer();
+  }
+
+  private stopProtocolThemeTimer(): void {
+    if (this.protocolThemeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.protocolThemeTimer);
+      this.protocolThemeTimer = null;
+    }
+  }
+
+  private syncProtocolThemeLoop(): void {
+    const shouldPlay = this.protocolThemeActive && !this.muted;
+    if (!shouldPlay) {
+      this.stopProtocolThemeTimer();
+      return;
+    }
+    if (this.protocolThemeTimer !== null || typeof window === 'undefined') {
+      return;
+    }
+
+    const melody = [392.0, 440.0, 493.88, 587.33, 659.25, 587.33, 493.88, 440.0];
+    const bass = [196.0, 196.0, 220.0, 220.0, 246.94, 246.94, 293.66, 246.94];
+    const stepMs = this.protocolThemeSugarRush ? 125 : 195;
+
+    this.protocolThemeTimer = window.setInterval(() => {
+      if (!this.protocolThemeActive || this.muted) {
+        this.stopProtocolThemeTimer();
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      const ctx = this.getActiveContext();
+      if (!ctx || !this.masterGain) return;
+      const idx = this.protocolThemeStep++ % melody.length;
+      const now = ctx.currentTime;
+      const leadFreq = this.protocolThemeSugarRush ? melody[idx] * 1.122 : melody[idx];
+      this.scheduleTone(ctx, {
+        type: 'square',
+        freqStart: leadFreq,
+        freqEnd: leadFreq,
+        gain: 0.032,
+        startTime: now,
+        duration: stepMs / 1000 * 0.72,
+        attack: 0.004,
+        lowpassHz: 1900,
+      });
+      if (idx % 2 === 0) {
+        this.scheduleTone(ctx, {
+          type: 'triangle',
+          freqStart: bass[idx],
+          freqEnd: bass[idx],
+          gain: 0.045,
+          startTime: now,
+          duration: (stepMs / 1000) * 1.4,
+          attack: 0.004,
+          lowpassHz: 700,
+        });
+      }
+    }, stepMs);
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
     const Ctor = resolveAudioContextCtor();
@@ -1136,6 +1422,138 @@ export class AudioEngine implements IAudioEngine {
     } catch {
       // Ignore noise scheduling failures
     }
+  }
+
+  private syncAmbience(): void {
+    const shouldPlay =
+      this.eveningAmbienceEnabled && !this.eveningAmbiencePaused && !this.muted;
+    if (shouldPlay) {
+      this.startAmbienceNodes();
+    } else {
+      this.stopAmbienceNodes();
+    }
+  }
+
+  private startAmbienceNodes(): void {
+    if (this.breezeSrc && this.ambienceGain) {
+      return;
+    }
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    try {
+      const ambienceGain = ctx.createGain();
+      ambienceGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      ambienceGain.gain.linearRampToValueAtTime(0.032, ctx.currentTime + 0.45);
+      ambienceGain.connect(this.masterGain);
+
+      // Gentle dusk street breeze loop
+      const breezeSrc = ctx.createBufferSource();
+      breezeSrc.buffer = this.getNoiseBuffer(ctx);
+      breezeSrc.loop = true;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(460, ctx.currentTime);
+
+      const breezeGain = ctx.createGain();
+      breezeGain.gain.setValueAtTime(0.55, ctx.currentTime);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(0.16, ctx.currentTime);
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.setValueAtTime(140, ctx.currentTime);
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(lp.frequency);
+
+      breezeSrc.connect(lp);
+      lp.connect(breezeGain);
+      breezeGain.connect(ambienceGain);
+
+      breezeSrc.start(ctx.currentTime);
+      lfo.start(ctx.currentTime);
+
+      this.ambienceGain = ambienceGain;
+      this.breezeSrc = breezeSrc;
+      this.breezeLfo = lfo;
+      this.scheduleNextCricketChirp();
+    } catch {
+      this.stopAmbienceNodes();
+    }
+  }
+
+  private scheduleNextCricketChirp(): void {
+    if (this.cricketTimer !== null || typeof window === 'undefined') {
+      return;
+    }
+    const delayMs = 950 + ((this.variationStep++ % 5) * 180);
+    this.cricketTimer = window.setTimeout(() => {
+      this.cricketTimer = null;
+      if (
+        !this.eveningAmbienceEnabled ||
+        this.eveningAmbiencePaused ||
+        this.muted
+      ) {
+        return;
+      }
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        this.playCricketChirp();
+      }
+      this.scheduleNextCricketChirp();
+    }, delayMs);
+  }
+
+  private playCricketChirp(): void {
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.ambienceGain) return;
+    try {
+      const now = ctx.currentTime;
+      const baseFreq = 4150 + ((this.variationStep++ % 4) * 145);
+      for (let i = 0; i < 3; i++) {
+        const t0 = now + i * 0.042;
+        const osc = ctx.createOscillator();
+        const env = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(baseFreq, t0);
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.linearRampToValueAtTime(0.18, t0 + 0.006);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.028);
+        osc.connect(env);
+        env.connect(this.ambienceGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.032);
+      }
+    } catch {
+      // Ignore ambient chirp scheduling errors
+    }
+  }
+
+  private stopAmbienceNodes(): void {
+    if (this.cricketTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.cricketTimer);
+      this.cricketTimer = null;
+    }
+    try {
+      this.breezeSrc?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.breezeLfo?.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
+      this.breezeSrc?.disconnect();
+      this.breezeLfo?.disconnect();
+      this.ambienceGain?.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    this.breezeSrc = null;
+    this.breezeLfo = null;
+    this.ambienceGain = null;
   }
 }
 

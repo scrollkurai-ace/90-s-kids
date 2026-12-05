@@ -28,7 +28,11 @@ import {
   type GilliDandaState,
   type GilliEvent,
 } from '../src/games/gilli-danda';
-import { GilliDandaOverlay } from '../src/games/gilli-danda/GilliDandaOverlay';
+import {
+  GilliDandaOverlay,
+  type GilliOverlayCallbacks,
+} from '../src/games/gilli-danda/GilliDandaOverlay';
+import { GilliDandaRenderer } from '../src/games/gilli-danda/GilliDandaRenderer';
 
 function stepUntil(
   state: GilliDandaState,
@@ -864,6 +868,448 @@ describe('GilliDandaGame session & storage.recordGilliDandaRun persistence', () 
       game = null;
     } finally {
       overlay?.destroy();
+      game?.destroy();
+      if (hadDoc) scope.document = prevDoc;
+      else delete scope.document;
+      if (hadWindow) scope.window = prevWindow;
+      else delete scope.window;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
+    }
+  });
+
+  it('fires onRoundComplete("gilli-danda") once on round-end, ignores repeat round-complete and mid-round reset/exit, and re-arms on play-again', () => {
+    const scope = globalThis as Record<string, unknown>;
+    const hadDoc = 'document' in scope;
+    const prevDoc = scope.document;
+    const hadWindow = 'window' in scope;
+    const prevWindow = scope.window;
+    const hadRaf = 'requestAnimationFrame' in scope;
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = 'cancelAnimationFrame' in scope;
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let game: GilliDandaGame | null = null;
+
+    try {
+      type PointerListener = (e: PointerEvent) => void;
+      const canvasListeners = new Map<string, Set<PointerListener>>();
+      let nextRafId = 1;
+
+      const stubCanvas = {
+        className: '',
+        width: 0,
+        height: 0,
+        style: { touchAction: '' },
+        setAttribute() {},
+        getAttribute: () => null,
+        getContext: () => null,
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 360,
+          bottom: 640,
+          width: 360,
+          height: 640,
+          x: 0,
+          y: 0,
+        }),
+        addEventListener(type: string, fn: PointerListener) {
+          const set = canvasListeners.get(type) ?? new Set<PointerListener>();
+          set.add(fn);
+          canvasListeners.set(type, set);
+        },
+        removeEventListener(type: string, fn: PointerListener) {
+          canvasListeners.get(type)?.delete(fn);
+        },
+        setPointerCapture() {},
+        hasPointerCapture: () => false,
+        releasePointerCapture() {},
+        remove() {},
+      };
+
+      const stubContainer = {
+        appendChild(child: unknown) {
+          return child;
+        },
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) => (tag === 'canvas' ? stubCanvas : {}),
+      };
+      scope.window = {
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      scope.requestAnimationFrame = () => nextRafId++;
+      scope.cancelAnimationFrame = () => {};
+
+      const storage = new StorageService('test_gilli_on_round_complete', null);
+      const { audio } = createStubAudio();
+      const juice = new JuiceManager();
+      const analyticsBuf = new AnalyticsRingBuffer();
+      const roundCompleteCalls: string[] = [];
+      let capturedCallbacks: GilliOverlayCallbacks | null = null;
+
+      game = new GilliDandaGame(
+        {
+          container: stubContainer,
+          audio,
+          storage,
+          juice,
+          analytics: analyticsBuf,
+          mode: 'rival',
+          onExitToHub: () => {},
+          onOpenLocker: () => {},
+          onRoundComplete: (gameId) => {
+            roundCompleteCalls.push(gameId);
+          },
+        },
+        (_parent, callbacks) => {
+          capturedCallbacks = callbacks;
+          return {
+            updateHud() {},
+            showPostRun() {},
+            hidePostRun() {},
+            destroy() {},
+          };
+        },
+      );
+
+      const dispatchPointer = (
+        type: 'pointerdown' | 'pointerup',
+        clientX: number,
+        clientY: number,
+      ) => {
+        const ev = {
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          pointerType: 'mouse',
+          clientX,
+          clientY,
+        } as unknown as PointerEvent;
+        for (const fn of canvasListeners.get(type) ?? []) {
+          fn(ev);
+        }
+      };
+
+      let simNowMs = 1000;
+      const stepFrame = (ms = 16) => {
+        simNowMs += ms;
+        game!.tick(simNowMs);
+      };
+
+      const playSingleAttempt = () => {
+        const state = game!.getState();
+        const startingAttempt = state.attemptIndex;
+        for (let f = 0; f < 120; f++) {
+          if (Math.abs(state.flipCursor - 0.5) <= 0.1) break;
+          stepFrame(16);
+        }
+        dispatchPointer('pointerdown', 180, 560);
+        dispatchPointer('pointerup', 180, 560);
+        expect(state.phase).toBe('air-strike');
+
+        for (let f = 0; f < 12; f++) stepFrame(16);
+
+        for (let f = 0; f < 240; f++) {
+          const d = Math.hypot(
+            state.gilli.x - STRIKE_ZONE_X,
+            state.gilli.z - STRIKE_ZONE_Z,
+          );
+          if (state.gilli.vz < 0 && d <= STRIKE_CENTER_RADIUS - 2) {
+            break;
+          }
+          stepFrame(16);
+        }
+        dispatchPointer('pointerdown', 180, 350);
+        dispatchPointer('pointerup', 180, 350);
+        expect(state.phase).toBe('flight');
+
+        for (let f = 0; f < 900; f++) {
+          if (
+            state.phase === 'round-end' ||
+            (startingAttempt < 3 && state.attemptIndex === startingAttempt + 1)
+          ) {
+            break;
+          }
+          stepFrame(16);
+        }
+      };
+
+      // Mid-round restart & exit must NOT fire onRoundComplete
+      playSingleAttempt();
+      expect(game.getState().attemptIndex).toBe(2);
+      expect(roundCompleteCalls).toEqual([]);
+
+      capturedCallbacks!.onRestart();
+      expect(game.getState().attemptIndex).toBe(1);
+      expect(game.getState().phase).toBe('flip-aim');
+      expect(roundCompleteCalls).toEqual([]);
+
+      playSingleAttempt();
+      capturedCallbacks!.onBackToMap();
+      expect(roundCompleteCalls).toEqual([]);
+
+      capturedCallbacks!.onRestart();
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        playSingleAttempt();
+      }
+      expect(game.getState().phase).toBe('round-end');
+      expect(roundCompleteCalls).toEqual(['gilli-danda']);
+
+      // Repeat round-complete event must not double-fire
+      const st = game.getState();
+      (
+        game as unknown as { processEvents: (events: GilliEvent[]) => void }
+      ).processEvents([
+        {
+          type: 'round-complete',
+          totalDandas: st.totalDandas,
+          bestShotDandas: st.bestShotDandas,
+          bestCombo: st.bestCombo,
+          coinsEarned: st.coinsEarned,
+        },
+      ]);
+      stepFrame(16);
+      expect(roundCompleteCalls).toEqual(['gilli-danda']);
+
+      // Play-again resets roundRecorded and fires once more when round 2 finishes
+      capturedCallbacks!.onPlayAgain();
+      expect(game.getState().phase).toBe('flip-aim');
+      expect(game.getState().attemptIndex).toBe(1);
+      expect(roundCompleteCalls).toEqual(['gilli-danda']);
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        playSingleAttempt();
+      }
+      expect(game.getState().phase).toBe('round-end');
+      expect(roundCompleteCalls).toEqual(['gilli-danda', 'gilli-danda']);
+
+      game.destroy();
+      game = null;
+      expect(roundCompleteCalls).toEqual(['gilli-danda', 'gilli-danda']);
+    } finally {
+      game?.destroy();
+      if (hadDoc) scope.document = prevDoc;
+      else delete scope.document;
+      if (hadWindow) scope.window = prevWindow;
+      else delete scope.window;
+      if (hadRaf) scope.requestAnimationFrame = prevRaf;
+      else delete scope.requestAnimationFrame;
+      if (hadCancelRaf) scope.cancelAnimationFrame = prevCancelRaf;
+      else delete scope.cancelAnimationFrame;
+    }
+  });
+
+  it('ignores key auto-repeat on Space and renders world-space popups on-screen during camera-scrolled flight', () => {
+    const scope = globalThis as Record<string, unknown>;
+    const hadDoc = 'document' in scope;
+    const prevDoc = scope.document;
+    const hadWindow = 'window' in scope;
+    const prevWindow = scope.window;
+    const hadRaf = 'requestAnimationFrame' in scope;
+    const prevRaf = scope.requestAnimationFrame;
+    const hadCancelRaf = 'cancelAnimationFrame' in scope;
+    const prevCancelRaf = scope.cancelAnimationFrame;
+
+    let game: GilliDandaGame | null = null;
+
+    try {
+      type KeyListener = (e: KeyboardEvent) => void;
+      const windowListeners = new Map<string, Set<KeyListener>>();
+      let nextRafId = 1;
+
+      const stubCanvas = {
+        className: '',
+        width: 0,
+        height: 0,
+        style: { touchAction: '' },
+        setAttribute() {},
+        getAttribute: () => null,
+        getContext: () => null,
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          right: 360,
+          bottom: 640,
+          width: 360,
+          height: 640,
+          x: 0,
+          y: 0,
+        }),
+        addEventListener() {},
+        removeEventListener() {},
+        setPointerCapture() {},
+        hasPointerCapture: () => false,
+        releasePointerCapture() {},
+        remove() {},
+      };
+
+      const stubContainer = {
+        appendChild(child: unknown) {
+          return child;
+        },
+      } as unknown as HTMLElement;
+
+      scope.document = {
+        createElement: (tag: string) => (tag === 'canvas' ? stubCanvas : {}),
+      };
+      scope.window = {
+        addEventListener(type: string, fn: KeyListener) {
+          const set = windowListeners.get(type) ?? new Set<KeyListener>();
+          set.add(fn);
+          windowListeners.set(type, set);
+        },
+        removeEventListener(type: string, fn: KeyListener) {
+          windowListeners.get(type)?.delete(fn);
+        },
+      };
+      scope.requestAnimationFrame = () => nextRafId++;
+      scope.cancelAnimationFrame = () => {};
+
+      const storage = new StorageService('test_gilli_repeat_world_popup', null);
+      const { audio } = createStubAudio();
+
+      game = new GilliDandaGame(
+        {
+          container: stubContainer,
+          audio,
+          storage,
+          juice: new JuiceManager(),
+          analytics: new AnalyticsRingBuffer(),
+          mode: 'rival',
+          onExitToHub: () => {},
+          onOpenLocker: () => {},
+        },
+        () => ({
+          updateHud() {},
+          showPostRun() {},
+          hidePostRun() {},
+          destroy() {},
+        }),
+      );
+
+      const fireKey = (code: string, repeat: boolean) => {
+        for (const fn of windowListeners.get('keydown') ?? []) {
+          fn({
+            code,
+            repeat,
+            target: null,
+            preventDefault() {},
+          } as unknown as KeyboardEvent);
+        }
+      };
+
+      // Non-repeat Space flips the gilli
+      fireKey('Space', false);
+      expect(game.getState().phase).toBe('air-strike');
+
+      let simNowMs = 1000;
+      const stepFrame = (ms = 16) => {
+        simNowMs += ms;
+        game!.tick(simNowMs);
+      };
+
+      // Clear flip release guard and wait until gilli is descending above the strike ring
+      for (let f = 0; f < 140; f++) {
+        const s = game.getState();
+        if (
+          f >= 15 &&
+          s.gilli.vz <= 45 &&
+          s.gilli.z > STRIKE_ZONE_Z + STRIKE_OUTER_RADIUS + 18
+        ) {
+          break;
+        }
+        stepFrame(16);
+      }
+
+      // Held Space auto-repeat must NOT trigger an accidental whiff
+      fireKey('Space', true);
+      expect(game.getState().whiffedThisAttempt).toBe(false);
+
+      game.destroy();
+      game = null;
+
+      // Verify GilliDandaRenderer world-space popups render on screen at x = 650 with camX = 535
+      const stack: Array<{ tx: number; ty: number }> = [];
+      let tx = 0;
+      let ty = 0;
+      const drawnPopups: Array<{ text: string; screenX: number; fillStyle: string }> = [];
+
+      const spyCtx = {
+        imageSmoothingEnabled: true,
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        globalAlpha: 1,
+        lineCap: '',
+        save() {
+          stack.push({ tx, ty });
+        },
+        restore() {
+          const prev = stack.pop();
+          if (prev) {
+            tx = prev.tx;
+            ty = prev.ty;
+          }
+        },
+        translate(dx: number, dy: number) {
+          tx += dx;
+          ty += dy;
+        },
+        scale() {},
+        rotate() {},
+        setLineDash() {},
+        fillRect() {},
+        strokeRect() {},
+        beginPath() {},
+        arc() {},
+        ellipse() {},
+        moveTo() {},
+        lineTo() {},
+        closePath() {},
+        fill() {},
+        stroke() {},
+        fillText(text: string, x: number) {
+          drawnPopups.push({ text, screenX: tx + x, fillStyle: String(this.fillStyle) });
+        },
+      };
+
+      const renderCanvas = {
+        width: 0,
+        height: 0,
+        getContext: () => spyCtx as unknown as CanvasRenderingContext2D,
+      } as unknown as HTMLCanvasElement;
+
+      const renderer = new GilliDandaRenderer(renderCanvas);
+      const flightState = createGilliDandaState(1);
+      flightState.phase = 'flight';
+      flightState.cameraX = 535;
+      flightState.gilli.x = 650;
+      flightState.gilli.z = 110;
+
+      renderer.spawnWorldPopup(650, 360, 'ROOF BOUNCE!', '#ffe2a6');
+      renderer.render({
+        state: flightState,
+        juice: new JuiceManager(),
+        shakeOffset: { x: 0, y: 0 },
+        elapsedSec: 1.2,
+        showOnboardingHint: false,
+      });
+
+      const roofDraws = drawnPopups.filter((p) => p.text === 'ROOF BOUNCE!');
+      const mainRoofDraw = roofDraws.find((p) => p.fillStyle.toLowerCase() === '#ffe2a6');
+      expect(roofDraws.length).toBeGreaterThan(0);
+      expect(mainRoofDraw?.screenX).toBe(115);
+      renderer.destroy();
+    } finally {
       game?.destroy();
       if (hadDoc) scope.document = prevDoc;
       else delete scope.document;

@@ -108,6 +108,7 @@ export class GilliDandaGame implements MountedGameSession {
       }
 
       const pos = this.toVirtualCoords(e) ?? { x: PIT_X, y: GROUND_Y - 136 };
+      this.clearPendingStrike();
       this.pendingStrike = {
         pointerId: e.pointerId,
         downPos: pos,
@@ -176,11 +177,23 @@ export class GilliDandaGame implements MountedGameSession {
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     if (this.destroyed) return;
-    const target = e.target as { tagName?: string } | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+    const target = e.target as { tagName?: string; isContentEditable?: boolean } | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
       return;
     }
     if (this.state.phase === 'round-end') {
+      return;
+    }
+    if (e.repeat) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp') {
+        e.preventDefault();
+      }
       return;
     }
 
@@ -188,6 +201,7 @@ export class GilliDandaGame implements MountedGameSession {
       e.preventDefault();
       this.audio.unlock();
       if (this.state.phase === 'flip-aim') {
+        this.clearPendingStrike();
         const events = performFlip(this.state);
         this.flipReleaseGuardSec = FLIP_RELEASE_GUARD_SEC;
         this.processEvents(events);
@@ -196,10 +210,12 @@ export class GilliDandaGame implements MountedGameSession {
         this.state.phase === 'air-strike' &&
         this.flipReleaseGuardSec <= 0
       ) {
+        this.clearPendingStrike();
         const events = attemptAirStrike(this.state, 'tap');
         this.processEvents(events);
         this.syncHud();
       } else if (this.state.phase === 'attempt-result') {
+        this.clearPendingStrike();
         const events = advanceAttempt(this.state);
         this.processEvents(events);
         this.syncHud();
@@ -207,6 +223,8 @@ export class GilliDandaGame implements MountedGameSession {
     } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
       if (this.state.phase === 'air-strike' && this.flipReleaseGuardSec <= 0) {
         e.preventDefault();
+        this.audio.unlock();
+        this.clearPendingStrike();
         const events = attemptAirStrike(this.state, 'swipe-smash');
         this.processEvents(events);
         this.syncHud();
@@ -278,7 +296,7 @@ export class GilliDandaGame implements MountedGameSession {
     this.overlay.hidePostRun();
 
     this.state = createGilliDandaState(1);
-    this.pendingStrike = null;
+    this.clearPendingStrike();
     this.flipReleaseGuardSec = 0;
     this.roundRecorded = false;
     const seen = Boolean(this.storage.load().seenGameHints?.includes('gilli-danda'));
@@ -340,6 +358,10 @@ export class GilliDandaGame implements MountedGameSession {
     }
 
     const juiceStep = this.juice.update(realDtMs);
+    const fxDtSec = juiceStep.isFrozen
+      ? realDtSec * 0.35
+      : realDtSec * juiceStep.timeScale;
+    this.renderer.updateEffects(fxDtSec);
 
     if (juiceStep.simDt > 0 && this.state.phase !== 'round-end') {
       const events = stepGilliDanda(this.state, juiceStep.simDt);
@@ -447,8 +469,9 @@ export class GilliDandaGame implements MountedGameSession {
             '#f5b971',
           );
           this.juice.triggerShake(4, { x: 0.4, y: -0.9 });
-          this.juice.spawnPopup(
-            { x: ev.x, y: GROUND_Y - ev.z - 16 },
+          this.renderer.spawnWorldPopup(
+            ev.x,
+            GROUND_Y - ev.z - 16,
             'ROOF BOUNCE!',
             '#ffe2a6',
           );
@@ -480,13 +503,15 @@ export class GilliDandaGame implements MountedGameSession {
             '#ffe2a6',
             10,
           );
-          this.juice.spawnPopup(
-            { x: ev.x, y: GROUND_Y - ev.z - 22 },
+          this.renderer.spawnWorldPopup(
+            ev.x,
+            GROUND_Y - ev.z - 22,
             'CAUGHT OUT!',
             '#ff5a5f',
           );
-          this.juice.spawnPopup(
-            { x: ev.x + 18, y: GROUND_Y - ev.z - 38 },
+          this.renderer.spawnWorldPopup(
+            ev.x + 18,
+            GROUND_Y - ev.z - 38,
             'HOWZAT!',
             '#ffe2a6',
           );
@@ -511,8 +536,9 @@ export class GilliDandaGame implements MountedGameSession {
         case 'attempt-complete': {
           if (ev.summary.outcome === 'scored') {
             this.audio.playUiTap();
-            this.juice.spawnPopup(
-              { x: this.state.gilli.x, y: GROUND_Y - 30 },
+            this.renderer.spawnWorldPopup(
+              this.state.gilli.x,
+              GROUND_Y - 30,
               `+${ev.summary.shotDandas} DANDAS!`,
               '#82f0a5',
             );
@@ -541,6 +567,9 @@ export class GilliDandaGame implements MountedGameSession {
               this.audio.playDefeatTone();
             }
             this.overlay.showPostRun(this.state, prevBest);
+            if (!this.destroyed) {
+              this.context.onRoundComplete?.('gilli-danda');
+            }
           }
           break;
         }
@@ -605,6 +634,12 @@ export class GilliDandaGame implements MountedGameSession {
     };
   }
 
+  private clearPendingStrike(): void {
+    if (!this.pendingStrike) return;
+    this.releasePointer(this.pendingStrike.pointerId);
+    this.pendingStrike = null;
+  }
+
   private capturePointer(pointerId: number): void {
     try {
       this.canvas.setPointerCapture?.(pointerId);
@@ -643,7 +678,7 @@ export class GilliDandaGame implements MountedGameSession {
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('keydown', this.handleKeyDown);
     }
-    this.pendingStrike = null;
+    this.clearPendingStrike();
     this.renderer.destroy();
     this.overlay.destroy();
     this.juice.reset();

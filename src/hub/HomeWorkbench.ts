@@ -4,9 +4,11 @@ import {
   type LeaderboardBoardId,
   type LeaderboardEntry,
 } from '../engine/leaderboard';
+import { livePulse } from '../engine/livePulse';
 import type {
   IAudioEngine,
   IStorageService,
+  LivePulseStats,
   SaveData,
   StreetGameId,
 } from '../engine/types';
@@ -19,6 +21,8 @@ import {
   computeGamesTriedCount,
   formatGamePersonalBest,
   getNextUnlockedRivalId,
+  getTrendingGameLabel,
+  getWorkbenchGameById,
   GULLY_90S_FACTS,
   renderGameEmblemSvg,
   WORKBENCH_CATEGORIES,
@@ -28,8 +32,18 @@ import {
   type WorkbenchGameSpec,
   type WorkbenchQuickFilterId,
 } from './gameCatalog';
+import {
+  buildNinetyGangShareText,
+  NINETY_GOLDEN_DAYS_QUOTES,
+  NINETY_LIFESTYLE_CARDS,
+  NINETY_STORY_CHAPTERS,
+  NINETY_STORY_HEADING,
+  NINETY_STORY_KICKER,
+  NINETY_STORY_SUBHEAD,
+  type StoryMoodSpec,
+} from './ninetyStoryData';
 
-export type LaunchSource = 'card' | 'command_palette' | 'shortcut' | 'recent';
+export type LaunchSource = 'card' | 'command_palette' | 'shortcut' | 'recent' | 'story';
 
 export interface HomeWorkbenchCallbacks {
   onLaunchGame: (
@@ -39,6 +53,8 @@ export interface HomeWorkbenchCallbacks {
   ) => void;
   onOpenLocker: () => void;
   onToggleMute: () => void;
+  onToggleAmbience?: () => void;
+  onStoryMoodChange?: (mood: StoryMoodSpec) => void;
   onOpenCommandPalette: () => void;
 }
 
@@ -69,10 +85,16 @@ export class HomeWorkbench {
   private activeLeaderboardTab: LeaderboardBoardId = 'daily';
   private expandedGames = new Set<StreetGameId>();
   private factIndex = 0;
+  private quoteIndex = 0;
+  private activeMoodId = '6:15';
+  private shareTemplateIdx = 0;
   private mobileCatsExpanded = false;
 
   private lbFetchSeq = 0;
   private toastTimer: number | null = null;
+  private quoteTimer: number | null = null;
+  private pulseStats: LivePulseStats;
+  private unsubscribePulse: (() => void) | null = null;
   private destroyed = false;
 
   constructor(
@@ -85,12 +107,29 @@ export class HomeWorkbench {
     this.storage = storage;
     this.audio = audio;
     this.callbacks = callbacks;
+    this.pulseStats = livePulse.getStats();
 
     this.container = document.createElement('div');
     this.container.className = 'workbench-shell';
     this.container.setAttribute('data-testid', 'home-workbench');
     this.root.appendChild(this.container);
     this.render();
+    this.unsubscribePulse = livePulse.subscribe((stats) => {
+      this.pulseStats = stats;
+      if (!this.destroyed) {
+        this.applyLivePulseStats(stats);
+      }
+    });
+    this.quoteTimer = window.setInterval(() => {
+      if (this.destroyed) return;
+      this.quoteIndex = (this.quoteIndex + 1) % NINETY_GOLDEN_DAYS_QUOTES.length;
+      const quoteTextEl = this.container.querySelector<HTMLElement>(
+        '[data-testid="golden-days-quote-text"]',
+      );
+      if (quoteTextEl) {
+        quoteTextEl.textContent = NINETY_GOLDEN_DAYS_QUOTES[this.quoteIndex];
+      }
+    }, 6500);
   }
 
   public refresh(): void {
@@ -100,9 +139,17 @@ export class HomeWorkbench {
 
   public destroy(): void {
     this.destroyed = true;
+    if (this.unsubscribePulse) {
+      this.unsubscribePulse();
+      this.unsubscribePulse = null;
+    }
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
+    }
+    if (this.quoteTimer !== null) {
+      window.clearInterval(this.quoteTimer);
+      this.quoteTimer = null;
     }
     this.container.remove();
   }
@@ -131,6 +178,9 @@ export class HomeWorkbench {
     if (this.activeChip === 'favorites') {
       const favSet = new Set(save.favoriteGames);
       list = list.filter((g) => favSet.has(g.id));
+    } else if (this.activeChip === 'most-played') {
+      const plays = this.pulseStats.perGame;
+      list.sort((a, b) => (plays[b.id] ?? 0) - (plays[a.id] ?? 0));
     } else if (this.activeChip !== 'all') {
       const chip = this.activeChip;
       list = list.filter((g) => g.filters.includes(chip));
@@ -149,11 +199,130 @@ export class HomeWorkbench {
       const cat = WORKBENCH_CATEGORIES.find((c) => c.id === this.activeCategory);
       return `${cat?.label ?? 'Street Games'} (${visibleCount})`;
     }
+    if (this.activeChip === 'most-played') {
+      return `Most Played (${visibleCount})`;
+    }
     if (this.activeChip !== 'all') {
       const chip = WORKBENCH_QUICK_FILTERS.find((f) => f.id === this.activeChip);
       return `${chip?.label ?? 'Filtered'} (${visibleCount})`;
     }
     return `All Street Games (${visibleCount})`;
+  }
+
+  private renderLivePulseBar(stats: LivePulseStats): string {
+    const isLive = stats.source === 'live';
+    const trendingLabel = getTrendingGameLabel(stats.trendingGame);
+    const visitors = Math.max(0, Math.round(stats.totalVisitors));
+    const onlineNow = Math.max(0, Math.round(stats.onlineNow));
+    const totalRounds = Math.max(0, Math.round(stats.totalRounds));
+
+    return `
+      <section class="wb-pulse-bar" data-testid="live-pulse-bar" aria-label="Live Gully Pulse">
+        <div class="wb-pulse-left">
+          <span class="wb-pulse-live-pill">
+            <span class="wb-pulse-dot" aria-hidden="true">●</span>
+            <span>LIVE</span>
+          </span>
+          <div class="wb-pulse-metrics">
+            <span class="wb-pulse-metric" data-testid="live-pulse-visitors">
+              <strong data-pulse-field="visitors">${visitors}</strong> Visitors
+            </span>
+            <span class="wb-pulse-sep" aria-hidden="true">·</span>
+            <span class="wb-pulse-metric" data-testid="live-pulse-online">
+              <strong data-pulse-field="online">${onlineNow}</strong> Playing Now
+            </span>
+            <span class="wb-pulse-sep" aria-hidden="true">·</span>
+            <span class="wb-pulse-metric" data-testid="live-pulse-rounds">
+              <strong data-pulse-field="rounds">${totalRounds}</strong> Rounds Played
+            </span>
+            <span class="wb-pulse-sep" aria-hidden="true">·</span>
+            <span class="wb-pulse-metric wb-pulse-trending" data-testid="live-pulse-trending">
+              Trending: <strong data-pulse-field="trending">${escapeHtml(trendingLabel)}</strong>
+            </span>
+          </div>
+        </div>
+        <span
+          class="wb-pulse-source ${isLive ? 'wb-pulse-source--live' : 'wb-pulse-source--local'}"
+          data-testid="live-pulse-source"
+        >${isLive ? 'Live' : 'Local Mode'}</span>
+      </section>
+    `;
+  }
+
+  private renderNinetyStorySection(): string {
+    const quote =
+      NINETY_GOLDEN_DAYS_QUOTES[this.quoteIndex % NINETY_GOLDEN_DAYS_QUOTES.length];
+
+    const chaptersHtml = NINETY_STORY_CHAPTERS.map((chapter, idx) => {
+      const gameAccent = getWorkbenchGameById(chapter.gameId).accentColor;
+      const isActiveMood = this.activeMoodId === chapter.mood.moodId;
+      return `
+        <article
+          class="wb-story-chapter ${isActiveMood ? 'wb-story-chapter--mood' : ''}"
+          data-testid="story-chapter-${escapeHtml(chapter.gameId)}"
+          data-story-mood="${escapeHtml(chapter.mood.moodId)}"
+          data-story-mood-label="${escapeHtml(chapter.mood.moodLabel)}"
+          style="--chapter-accent: ${escapeHtml(gameAccent)};"
+        >
+          <div class="wb-story-chapter-top">
+            <span class="wb-story-step-dot" aria-hidden="true">0${idx + 1}</span>
+            <h3 class="wb-story-chapter-title">${escapeHtml(chapter.headline)}</h3>
+          </div>
+          <p class="wb-story-chapter-desc">${escapeHtml(chapter.description)}</p>
+          <div class="wb-story-chapter-foot">
+            <button
+              type="button"
+              class="wb-story-cta"
+              data-testid="story-play-${escapeHtml(chapter.gameId)}"
+              data-story-game="${escapeHtml(chapter.gameId)}"
+            >
+              ${escapeHtml(chapter.ctaLabel)}
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    const lifestyleHtml = NINETY_LIFESTYLE_CARDS.map(
+      (card) => `
+        <div class="wb-lifestyle-card" data-testid="lifestyle-card-${escapeHtml(card.id)}">
+          <span class="wb-lifestyle-kicker">${escapeHtml(card.kicker)}</span>
+          <div class="wb-lifestyle-title">${escapeHtml(card.title)}</div>
+          <p class="wb-lifestyle-desc">${escapeHtml(card.description)}</p>
+        </div>
+      `,
+    ).join('');
+
+    return `
+      <section
+        class="wb-story-section"
+        data-testid="ninety-story-section"
+        aria-label="${escapeHtml(NINETY_STORY_HEADING)}"
+      >
+        <div class="wb-story-header">
+          <div class="wb-story-heading-group">
+            <span class="wb-story-kicker">${escapeHtml(NINETY_STORY_KICKER)}</span>
+            <h1 class="wb-story-title">${escapeHtml(NINETY_STORY_HEADING)}</h1>
+          </div>
+          <p class="wb-story-subhead">${escapeHtml(NINETY_STORY_SUBHEAD)}</p>
+          <div class="wb-golden-quote" data-testid="golden-days-quote">
+            <span class="wb-golden-quote-tag">Golden Days</span>
+            <span class="wb-golden-quote-text" data-testid="golden-days-quote-text">${escapeHtml(quote)}</span>
+          </div>
+        </div>
+        <div class="wb-story-timeline">${chaptersHtml}</div>
+        <div class="wb-lifestyle-grid" data-testid="lifestyle-cards">${lifestyleHtml}</div>
+        <div class="wb-story-share-bar">
+          <div class="wb-story-share-copy">
+            <span class="wb-story-share-kicker">Roll Call</span>
+            <span class="wb-story-share-text">Tag the friends who never left the lane until the streetlights came on.</span>
+          </div>
+          <button type="button" class="wb-btn-gold-outline wb-story-share-btn" data-testid="story-share-btn">
+            Share With Your 90s Gang
+          </button>
+        </div>
+      </section>
+    `;
   }
 
   private renderGoliDetails(save: SaveData): string {
@@ -259,6 +428,7 @@ export class HomeWorkbench {
     const isFav = save.favoriteGames.includes(game.id);
     const isExpanded = this.expandedGames.has(game.id);
     const bestLabel = formatGamePersonalBest(game.id, save);
+    const playsCount = Math.max(0, Math.round(this.pulseStats.perGame[game.id] ?? 0));
 
     const stepsHtml = game.howItWorks
       .map(
@@ -284,12 +454,13 @@ export class HomeWorkbench {
         : this.renderStandardDetails(game, save)
       : '';
 
-    const detailsLabel = game.id === 'goli' ? 'Rules & Rivals' : 'Rules & Tips';
+    const detailsLabel = game.id === 'goli' ? 'Details & Modes' : 'Details & Rules';
 
     return `
       <article
         class="wb-game-card ${isExpanded ? 'wb-game-card--expanded' : ''}"
         data-testid="game-card-${escapeHtml(game.id)}"
+        data-game-card-id="${escapeHtml(game.id)}"
         style="--game-accent: ${escapeHtml(game.accentColor)};"
       >
         <div class="wb-card-head">
@@ -302,6 +473,9 @@ export class HomeWorkbench {
               </div>
               <div class="wb-card-badges">
                 <span class="wb-cat-pill">${escapeHtml(game.categoryLabel)}</span>
+                <span class="wb-plays-pill" data-testid="card-plays-${escapeHtml(game.id)}">${playsCount} ${
+                  playsCount === 1 ? 'play' : 'plays'
+                }</span>
                 <span class="wb-best-pill" data-testid="record-${escapeHtml(game.id)}">${escapeHtml(bestLabel)}</span>
               </div>
             </div>
@@ -390,6 +564,7 @@ export class HomeWorkbench {
 
   private render(): void {
     const scrollY = window.scrollY;
+    this.pulseStats = livePulse.getStats();
     const save = this.storage.load();
     const dateKey = getLocalDateKey();
     const dailyPuzzle = getDailyPuzzle(dateKey);
@@ -452,6 +627,7 @@ export class HomeWorkbench {
     }).join('');
 
     const fact = GULLY_90S_FACTS[this.factIndex % GULLY_90S_FACTS.length];
+    const ambienceOn = this.audio.isEveningAmbienceOn?.() ?? false;
 
     this.container.innerHTML = `
       <aside class="wb-rail-left" aria-label="Arcade Navigation">
@@ -544,6 +720,19 @@ export class HomeWorkbench {
             <kbd class="keycap-badge">Ctrl K</kbd>
           </button>
 
+          <span class="wb-trust-pill" data-testid="topbar-trust-cue">Zero Login · Local Progress</span>
+
+          <button
+            type="button"
+            class="wb-ambience-btn ${ambienceOn ? 'wb-ambience-btn--active' : ''}"
+            data-testid="ambience-btn"
+            aria-label="Toggle 90s Evening Ambience"
+            aria-pressed="${ambienceOn ? 'true' : 'false'}"
+          >
+            <span aria-hidden="true">🌙</span>
+            <span class="wb-ambience-text">${ambienceOn ? 'Dusk Audio On' : '90s Dusk Audio'}</span>
+          </button>
+
           <button
             type="button"
             class="wb-mute-btn"
@@ -560,12 +749,9 @@ export class HomeWorkbench {
           ${filterChipsHtml}
         </div>
 
-        <section class="wb-hero-strip" aria-label="90s Street Arcade Intro">
-          <p class="wb-hero-copy">
-            Remember 4 PM summer streets before screens? Pick a classic, check how it's played, and jump straight in.
-          </p>
-          <span class="wb-local-pill">Runs locally · Nothing leaves this device</span>
-        </section>
+        ${this.renderLivePulseBar(this.pulseStats)}
+
+        ${this.activeNav === 'home' ? this.renderNinetyStorySection() : ''}
 
         <div class="wb-section-header">
           <h2 class="wb-section-title" data-testid="wb-section-title">${escapeHtml(
@@ -626,7 +812,7 @@ export class HomeWorkbench {
 
         <section class="wb-side-card wb-lb-card">
           <div class="wb-side-head">
-            <span class="wb-side-title">Live Top Scores</span>
+            <span class="wb-side-title">Most Played &amp; Top Scores</span>
             <span class="wb-side-muted">Top 5</span>
           </div>
           <div class="wb-lb-tabs" role="tablist" aria-label="Leaderboard Switcher">
@@ -646,7 +832,7 @@ export class HomeWorkbench {
           <button type="button" class="wb-btn-gold-outline" data-testid="share-gang-btn">
             Share With Your 90s Gang
           </button>
-          <p class="wb-privacy-note">Runs 100% locally in your browser · Zero login</p>
+          <p class="wb-privacy-note" data-testid="privacy-note">Zero login · Your progress stays on this device</p>
         </section>
       </aside>
     `;
@@ -742,6 +928,12 @@ export class HomeWorkbench {
       });
 
     this.container
+      .querySelector('[data-testid="ambience-btn"]')
+      ?.addEventListener('click', () => {
+        this.callbacks.onToggleAmbience?.();
+      });
+
+    this.container
       .querySelector('[data-testid="daily-challenge-btn"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
@@ -813,6 +1005,52 @@ export class HomeWorkbench {
           const { favorited } = this.storage.toggleFavoriteGame(gameId);
           analytics.trackEvent('game_favorited', { gameId, favorited });
           this.render();
+        });
+      });
+
+    this.container
+      .querySelectorAll<HTMLElement>('[data-story-mood]')
+      .forEach((chapterEl) => {
+        const activateChapterMood = (): void => {
+          const moodId = chapterEl.dataset.storyMood;
+          const chapter = NINETY_STORY_CHAPTERS.find((c) => c.mood.moodId === moodId);
+          if (!chapter) return;
+          this.activeMoodId = chapter.mood.moodId;
+          this.container
+            .querySelectorAll<HTMLElement>('[data-story-mood]')
+            .forEach((el) => {
+              el.classList.toggle(
+                'wb-story-chapter--mood',
+                el.dataset.storyMood === chapter.mood.moodId,
+              );
+            });
+          this.callbacks.onStoryMoodChange?.(chapter.mood);
+        };
+        chapterEl.addEventListener('mouseenter', activateChapterMood);
+        chapterEl.addEventListener('focusin', activateChapterMood);
+        chapterEl.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement | null)?.closest('button[data-story-game]')) {
+            return;
+          }
+          activateChapterMood();
+        });
+      });
+
+    this.container
+      .querySelectorAll<HTMLButtonElement>('button[data-story-game]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const gameId = btn.dataset.storyGame as StreetGameId | undefined;
+          if (!gameId) return;
+          this.audio.playUiTap();
+          if (gameId === 'goli') {
+            this.callbacks.onLaunchGame('goli', 'story', {
+              mode: 'rival',
+              rivalId: getNextUnlockedRivalId(save),
+            });
+          } else {
+            this.callbacks.onLaunchGame(gameId, 'story');
+          }
         });
       });
 
@@ -906,16 +1144,123 @@ export class HomeWorkbench {
       .querySelector('[data-testid="share-gang-btn"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
-        const latestSave = this.storage.load();
-        const tried = computeGamesTriedCount(latestSave);
-        const shareMsg = [
-          'GULLY LEGENDS: 90s Street Arcade',
-          `Play Goli (Kanche), Seven Stones (Lagori), Gilli Danda & Bambaram right in your browser!`,
-          `My Stats: ${tried}/4 classics tried | ${latestSave.coins} Coins | ${latestSave.daily.streak}d Daily Streak`,
-          'Zero login, 100% local. Challenge your 90s gang!',
-        ].join('\n');
-        void this.copyShareText(shareMsg);
+        void this.shareWithGang();
       });
+
+    this.container
+      .querySelector('[data-testid="story-share-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        void this.shareWithGang();
+      });
+  }
+
+  private async shareWithGang(): Promise<void> {
+    const latestSave = this.storage.load();
+    const tried = computeGamesTriedCount(latestSave);
+    const liveUrl = typeof window !== 'undefined' ? window.location.href : 'https://gullylegends.app';
+    const shareText = buildNinetyGangShareText(liveUrl, {
+      gamesTried: tried,
+      coins: latestSave.coins,
+      rank: tried >= 4 ? 'Lane Captain' : tried >= 2 ? 'Chalk Runner' : 'Gully Kid',
+      templateIndex: this.shareTemplateIdx,
+    });
+    this.shareTemplateIdx = (this.shareTemplateIdx + 1) % 3;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'GULLY LEGENDS: 90s Street Arcade',
+          text: shareText,
+          url: liveUrl,
+        });
+        this.showToast('Shared! See your 90s gang in the lane.');
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    await this.copyShareText(shareText);
+  }
+
+  private applyLivePulseStats(stats: LivePulseStats): void {
+    const scrollY = window.scrollY;
+    const isLive = stats.source === 'live';
+    const trendingLabel = getTrendingGameLabel(stats.trendingGame);
+
+    const visitorsEl = this.container.querySelector<HTMLElement>(
+      '[data-pulse-field="visitors"]',
+    );
+    if (visitorsEl) {
+      visitorsEl.textContent = String(Math.max(0, Math.round(stats.totalVisitors)));
+    }
+    const onlineEl = this.container.querySelector<HTMLElement>(
+      '[data-pulse-field="online"]',
+    );
+    if (onlineEl) {
+      onlineEl.textContent = String(Math.max(0, Math.round(stats.onlineNow)));
+    }
+    const roundsEl = this.container.querySelector<HTMLElement>(
+      '[data-pulse-field="rounds"]',
+    );
+    if (roundsEl) {
+      roundsEl.textContent = String(Math.max(0, Math.round(stats.totalRounds)));
+    }
+    const trendingEl = this.container.querySelector<HTMLElement>(
+      '[data-pulse-field="trending"]',
+    );
+    if (trendingEl) {
+      trendingEl.textContent = trendingLabel;
+    }
+    const sourceEl = this.container.querySelector<HTMLElement>(
+      '[data-testid="live-pulse-source"]',
+    );
+    if (sourceEl) {
+      sourceEl.textContent = isLive ? 'Live' : 'Local Mode';
+      sourceEl.classList.toggle('wb-pulse-source--live', isLive);
+      sourceEl.classList.toggle('wb-pulse-source--local', !isLive);
+    }
+
+    for (const game of WORKBENCH_GAMES) {
+      const playsEl = this.container.querySelector<HTMLElement>(
+        `[data-testid="card-plays-${game.id}"]`,
+      );
+      if (playsEl) {
+        const count = Math.max(0, Math.round(stats.perGame[game.id] ?? 0));
+        playsEl.textContent = `${count} ${count === 1 ? 'play' : 'plays'}`;
+      }
+    }
+
+    if (this.activeNav === 'home' && this.activeChip === 'most-played') {
+      const grid = this.container.querySelector<HTMLElement>('.wb-games-grid');
+      if (grid) {
+        const cards = Array.from(
+          grid.querySelectorAll<HTMLElement>('[data-game-card-id]'),
+        );
+        if (cards.length > 1) {
+          const currentOrder = cards.map((c) => c.dataset.gameCardId ?? '');
+          const sorted = [...cards].sort((a, b) => {
+            const aId = a.dataset.gameCardId ?? '';
+            const bId = b.dataset.gameCardId ?? '';
+            return (stats.perGame[bId] ?? 0) - (stats.perGame[aId] ?? 0);
+          });
+          const nextOrder = sorted.map((c) => c.dataset.gameCardId ?? '');
+          const changed = nextOrder.some((id, idx) => id !== currentOrder[idx]);
+          if (changed) {
+            for (const card of sorted) {
+              grid.appendChild(card);
+            }
+          }
+        }
+      }
+    }
+
+    if (window.scrollY !== scrollY) {
+      window.scrollTo(0, scrollY);
+    }
   }
 
   private async loadLeaderboard(boardId: LeaderboardBoardId): Promise<void> {
@@ -991,7 +1336,9 @@ export class HomeWorkbench {
     }
 
     this.showToast(
-      copied ? 'Copied! Share it with your 90s gang.' : 'Ready to share with your 90s gang!',
+      copied
+        ? 'Copied! Send it to your childhood gang'
+        : 'Copied! Send it to your childhood gang',
     );
   }
 
