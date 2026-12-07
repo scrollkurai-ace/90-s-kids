@@ -3,3 +3,8 @@ dist/
 test-results/
 playwright-report/
 .vite/
+.env
+.env.local
+.env.*.local
+!.env.example
+*.log
