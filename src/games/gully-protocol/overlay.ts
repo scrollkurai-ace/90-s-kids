@@ -155,13 +155,20 @@ export class GullyProtocolOverlay implements IGullyProtocolOverlay {
       if (this.jumpBtn.style) {
         this.jumpBtn.style.touchAction = 'none';
       }
+      const releaseJumpPressed = (): void => {
+        this.jumpBtn?.classList?.toggle?.('gp-thumb-btn--pressed', false);
+      };
       this.jumpBtn.addEventListener('pointerdown', (e) => {
         if (this.destroyed) return;
         e.preventDefault?.();
         e.stopPropagation?.();
+        this.jumpBtn?.classList?.toggle?.('gp-thumb-btn--pressed', true);
         this.suppressJumpClickUntil = Date.now() + 400;
         this.callbacks.onJump();
       });
+      this.jumpBtn.addEventListener('pointerup', releaseJumpPressed);
+      this.jumpBtn.addEventListener('pointercancel', releaseJumpPressed);
+      this.jumpBtn.addEventListener('pointerleave', releaseJumpPressed);
       this.jumpBtn.addEventListener('click', (e) => {
         if (this.destroyed) return;
         e.stopPropagation?.();
@@ -174,13 +181,20 @@ export class GullyProtocolOverlay implements IGullyProtocolOverlay {
       if (this.smashBtn.style) {
         this.smashBtn.style.touchAction = 'none';
       }
+      const releaseSmashPressed = (): void => {
+        this.smashBtn?.classList?.toggle?.('gp-thumb-btn--pressed', false);
+      };
       this.smashBtn.addEventListener('pointerdown', (e) => {
         if (this.destroyed) return;
         e.preventDefault?.();
         e.stopPropagation?.();
+        this.smashBtn?.classList?.toggle?.('gp-thumb-btn--pressed', true);
         this.suppressSmashClickUntil = Date.now() + 400;
         this.callbacks.onSmash();
       });
+      this.smashBtn.addEventListener('pointerup', releaseSmashPressed);
+      this.smashBtn.addEventListener('pointercancel', releaseSmashPressed);
+      this.smashBtn.addEventListener('pointerleave', releaseSmashPressed);
       this.smashBtn.addEventListener('click', (e) => {
         if (this.destroyed) return;
         e.stopPropagation?.();
@@ -533,6 +547,8 @@ export class GullyProtocolOverlay implements IGullyProtocolOverlay {
 
   public destroy(): void {
     this.destroyed = true;
+    this.jumpBtn?.classList?.toggle?.('gp-thumb-btn--pressed', false);
+    this.smashBtn?.classList?.toggle?.('gp-thumb-btn--pressed', false);
     this.hideIntroCard();
     this.hideGameOver();
     this.hideReportCard();

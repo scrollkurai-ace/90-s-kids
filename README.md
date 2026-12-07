@@ -103,7 +103,7 @@ npx playwright test --reporter=list
 
 ## Optional Supabase & Analytics Setup
 
-Everything runs offline out of the box in `Local Mode`. To enable shared cross-device live counts (`Visitors`, `Playing Now`, `Rounds Played`, `Mins of 1998 Saved`) and shared Top-5 leaderboards without requiring user login:
+Everything runs offline out of the box in `Local Mode` (`Local Preview` for community votes). To enable shared cross-device live counts (`Visitors`, `Playing Now`, `Rounds Played`, `Mins of 1998 Saved`), shared Top-5 leaderboards, and live **Upcoming 90s Classics & 3D Village Milestone** votes without requiring user login:
 
 1. Copy `.env.example` to `.env`:
    ```bash
@@ -114,9 +114,10 @@ Everything runs offline out of the box in `Local Mode`. To enable shared cross-d
    VITE_POSTHOG_HOST=https://us.i.posthog.com
    ```
 
-2. Create the minimal anonymous pulse + leaderboard schema in your Supabase SQL Editor:
+2. Create the minimal anonymous pulse, leaderboard, and community voting schema in your Supabase SQL Editor:
    - **`ping_gully_pulse(p_visitor_id text, p_action text, p_game_id text)` RPC** returning JSON with `total_visitors`, `online_now`, `total_rounds`, `minutes_saved` (optional), `trending_game`, and `per_game` (`{"goli": ..., "lagori": ..., "gilli-danda": ..., "bambaram": ..., "gully-protocol": ...}`).
    - **`leaderboard_scores` table** storing `{ id, board, nickname, score, date_key, created_at }` (`board` in `'daily' | 'endless' | 'lagori' | 'gilli-danda' | 'bambaram'`).
+   - **Community Upvotes & 3D Milestone RPCs (`supabase/upcoming_votes.sql`)** — creates `upcoming_game_votes(game_id, visitor_id)` plus `get_upcoming_votes(p_visitor_id)` and `toggle_upcoming_vote(p_visitor_id, p_game_id)` RPCs for all 10 upcoming classics (6 Street + 4 Classroom) + `3d-village-experience`.
 
 > **Privacy Guarantee:** Coins, striker unlocks, rival stars, daily streaks, favorite/recent history, and story completion flags remain strictly inside the player's local `localStorage` (`gully_legends_v1`).
 
@@ -135,9 +136,10 @@ src/
     bambaram/              Whip-tension launch, Nail Bash clash & spin physics
     gully-protocol/        GULLY PROTOCOL: 1998 (3-stage 16:9 side-scroller, Sugar Rush & Bell Boss)
     gameRegistry.ts        Unified StreetGameModule registry
-  hub/                     Living village backdrop, 3-beat Opening Story modal, Workbench home, catalog, story data
+  hub/                     Living village backdrop, 3-beat Opening Story modal, Workbench home, Upcoming Roadmap, catalog, story data
   ui/                      Command Palette (`Ctrl+K`), Marble Locker modal, shared HUD & post-match modals
   styles/                  Dark charcoal & antique gold responsive styling (`9:16` street frames + `16:9` story stage)
   main.ts                  Application bootstrap, lifecycle routing, shortcuts, pulse lifecycle
-tests/                     Vitest unit/physics specs (7 files) and Playwright Desktop/Mobile E2E specs
+supabase/                  Idempotent SQL RPC & table migration (`upcoming_votes.sql`)
+tests/                     Vitest unit/physics specs (8 files) and Playwright Desktop/Mobile E2E specs
 ```

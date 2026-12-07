@@ -32,6 +32,50 @@ type InteractionMode =
   | 'slide'
   | 'aim';
 
+export function mapClientToVirtualCoords(
+  clientX: number,
+  clientY: number,
+  rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  objectFit?: string,
+): Vec2 | null {
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  if (
+    !Number.isFinite(rect.left) ||
+    !Number.isFinite(rect.top) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return null;
+  }
+
+  let contentLeft = rect.left;
+  let contentTop = rect.top;
+  let contentWidth = rect.width;
+  let contentHeight = rect.height;
+
+  if (objectFit === 'contain' || objectFit === 'scale-down') {
+    const scaleX = rect.width / VIRTUAL_WIDTH;
+    const scaleY = rect.height / VIRTUAL_HEIGHT;
+    const fitScale =
+      objectFit === 'scale-down'
+        ? Math.min(1, scaleX, scaleY)
+        : Math.min(scaleX, scaleY);
+    if (fitScale > 0) {
+      contentWidth = VIRTUAL_WIDTH * fitScale;
+      contentHeight = VIRTUAL_HEIGHT * fitScale;
+      contentLeft += (rect.width - contentWidth) / 2;
+      contentTop += (rect.height - contentHeight) / 2;
+    }
+  }
+
+  const x = ((clientX - contentLeft) * VIRTUAL_WIDTH) / contentWidth;
+  const y = ((clientY - contentTop) * VIRTUAL_HEIGHT) / contentHeight;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
+}
+
 export class InputController {
   private readonly canvas: HTMLCanvasElement;
   private readonly callbacks: InputCallbacks;
@@ -176,6 +220,9 @@ export class InputController {
   constructor(canvas: HTMLCanvasElement, callbacks: InputCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    if (this.canvas.style && !this.canvas.style.touchAction) {
+      this.canvas.style.touchAction = 'none';
+    }
 
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
@@ -196,22 +243,17 @@ export class InputController {
   }
 
   private toVirtualCoords(e: PointerEvent): Vec2 | null {
-    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return null;
     const rect = this.canvas.getBoundingClientRect();
+    let objectFit: string | undefined;
     if (
-      !Number.isFinite(rect.left) ||
-      !Number.isFinite(rect.top) ||
-      !Number.isFinite(rect.width) ||
-      !Number.isFinite(rect.height) ||
-      rect.width <= 0 ||
-      rect.height <= 0
+      typeof window !== 'undefined' &&
+      typeof window.getComputedStyle === 'function' &&
+      typeof Element !== 'undefined' &&
+      this.canvas instanceof Element
     ) {
-      return null;
+      objectFit = window.getComputedStyle(this.canvas).objectFit;
     }
-    const x = ((e.clientX - rect.left) * VIRTUAL_WIDTH) / rect.width;
-    const y = ((e.clientY - rect.top) * VIRTUAL_HEIGHT) / rect.height;
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    return { x, y };
+    return mapClientToVirtualCoords(e.clientX, e.clientY, rect, objectFit);
   }
 
   private updateAimFromPointer(pos: Vec2): void {

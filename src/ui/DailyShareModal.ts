@@ -1,5 +1,6 @@
 import type { IAudioEngine } from '../engine/types';
 import { escapeHtml } from './ComicDialogue';
+import { ensureModalSheetStyles, syncBodyScrollLock } from './MarbleLockerModal';
 
 export interface DailyShareParams {
   shareText: string;
@@ -16,6 +17,7 @@ export class DailyShareModal {
   private readonly audio: IAudioEngine;
   private backdrop: HTMLDivElement | null = null;
   private toastTimer: number | null = null;
+  private keyListener: ((ev: KeyboardEvent) => void) | null = null;
 
   constructor(root: HTMLElement, audio: IAudioEngine) {
     this.root = root;
@@ -24,11 +26,13 @@ export class DailyShareModal {
 
   public open(params: DailyShareParams, onClose?: () => void): void {
     this.close();
+    ensureModalSheetStyles();
 
     const isEndless = params.mode === 'endless';
     const backdrop = document.createElement('div');
     backdrop.className = 'arcade-modal-backdrop arcade-modal-backdrop--top';
     backdrop.setAttribute('data-testid', 'daily-share-modal');
+    backdrop.setAttribute('data-scroll-lock', 'true');
 
     const statCellsHtml = isEndless
       ? `
@@ -61,7 +65,7 @@ export class DailyShareModal {
       `;
 
     backdrop.innerHTML = `
-      <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="${isEndless ? 'Endless Gully Streak Share' : 'Daily Street Challenge Share'}">
+      <div class="arcade-modal arcade-modal--sheet" role="dialog" aria-modal="true" aria-label="${isEndless ? 'Endless Gully Streak Share' : 'Daily Street Challenge Share'}">
         <div class="modal-header">
           <span class="modal-title">${isEndless ? 'ENDLESS STREAK SHARE' : 'DAILY CHALLENGE SHARE'}</span>
           <button type="button" class="pixel-btn pixel-btn--dark pixel-btn--sm" data-testid="close-share-btn">CLOSE</button>
@@ -107,8 +111,22 @@ export class DailyShareModal {
       void this.copyToClipboard(params.shareText);
     });
 
+    this.keyListener = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.audio.playUiTap();
+        this.close();
+        onClose?.();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.keyListener);
+    }
+
     this.root.appendChild(backdrop);
     this.backdrop = backdrop;
+    syncBodyScrollLock();
   }
 
   private async copyToClipboard(text: string): Promise<void> {
@@ -163,6 +181,12 @@ export class DailyShareModal {
   }
 
   public close(): void {
+    if (this.keyListener) {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', this.keyListener);
+      }
+      this.keyListener = null;
+    }
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
       this.toastTimer = null;
@@ -171,6 +195,7 @@ export class DailyShareModal {
       this.backdrop.remove();
       this.backdrop = null;
     }
+    syncBodyScrollLock();
   }
 
   public destroy(): void {

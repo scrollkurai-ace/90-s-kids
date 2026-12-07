@@ -10,6 +10,7 @@ import type { MatchSnapshot } from '../games/goli/types';
 import type { GoliOverlayCallbacks } from './contracts';
 import { escapeHtml, renderRivalAvatarSvg } from './ComicDialogue';
 import { ensureTactileOverlayStyles } from './HudOverlay';
+import { ensureModalSheetStyles, syncBodyScrollLock } from './MarbleLockerModal';
 
 export interface PostMatchExtraHandlers {
   onShareDaily: (snapshot: MatchSnapshot) => void;
@@ -40,6 +41,7 @@ export class PostMatchModal {
   public show(snapshot: MatchSnapshot, hasNextRival: boolean): void {
     this.hide();
     ensureTactileOverlayStyles();
+    ensureModalSheetStyles();
 
     const isWin = snapshot.winner === 'player';
     const isDaily = snapshot.mode === 'daily';
@@ -230,9 +232,10 @@ export class PostMatchModal {
     const backdrop = document.createElement('div');
     backdrop.className = 'arcade-modal-backdrop';
     backdrop.setAttribute('data-testid', 'postmatch-modal');
+    backdrop.setAttribute('data-scroll-lock', 'true');
 
     backdrop.innerHTML = `
-      <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Match Result">
+      <div class="arcade-modal arcade-modal--sheet" role="dialog" aria-modal="true" aria-label="Match Result">
         <div class="modal-header">
           <span class="modal-title">${isEndless ? 'ENDLESS STREAK' : isDaily ? 'DAILY RESULT' : 'MATCH COMPLETE'}</span>
           <span style="font-size:10px;font-weight:900;color:#facc15;letter-spacing:0.06em;">
@@ -308,6 +311,7 @@ export class PostMatchModal {
 
     this.root.appendChild(backdrop);
     this.backdrop = backdrop;
+    syncBodyScrollLock();
 
     if (showLeaderboard) {
       const lbListEl = backdrop.querySelector<HTMLDivElement>('[data-testid="lb-list"]');
@@ -356,6 +360,7 @@ export class PostMatchModal {
       this.backdrop.remove();
       this.backdrop = null;
     }
+    syncBodyScrollLock();
   }
 
   public destroy(): void {

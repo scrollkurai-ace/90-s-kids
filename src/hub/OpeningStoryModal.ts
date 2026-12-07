@@ -1,5 +1,6 @@
 import type { IAudioEngine, IStorageService } from '../engine/types';
 import { escapeHtml } from '../ui/ComicDialogue';
+import { syncBodyScrollLock } from '../ui/MarbleLockerModal';
 import { OPENING_STORY_BEATS } from './ninetyStoryData';
 import { renderVillageSceneFallbackSvg } from './villageArtwork';
 
@@ -58,6 +59,7 @@ const OPENING_STORY_SCOPED_CSS = `
     0 0 0 1px rgba(250, 204, 21, 0.08) inset;
   color: #fafafa;
   outline: none;
+  touch-action: pan-y;
   animation: os-dialog-in 260ms cubic-bezier(0.2, 1.15, 0.4, 1);
 }
 
@@ -432,34 +434,139 @@ const OPENING_STORY_SCOPED_CSS = `
   outline-offset: 2px;
 }
 
-@media (max-width: 540px) {
+@media (max-height: 760px) {
   .os-backdrop {
-    padding: 10px;
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  .os-dialog {
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   .os-header {
-    padding: 10px 12px;
+    padding: 8px 14px;
+    flex-shrink: 0;
   }
 
   .os-artwork-wrap {
-    padding: 12px 12px 0;
+    padding: 8px 14px 0;
+    flex-shrink: 0;
+  }
+
+  .os-artwork-frame {
+    max-height: 30dvh;
   }
 
   .os-body {
-    padding: 12px 12px 10px;
+    padding: 8px 14px 8px;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 
   .os-beat-title {
     font-size: 17px;
+    line-height: 1.22;
   }
 
   .os-beat-narrative {
-    font-size: 13.5px;
-    line-height: 1.5;
+    font-size: 13px;
+    line-height: 1.42;
   }
 
   .os-footer {
-    padding: 10px 12px 12px;
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    flex-shrink: 0;
+    padding: 8px 14px max(10px, env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    background: rgba(18, 16, 20, 0.96);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .os-prev-btn,
+  .os-next-btn,
+  .os-explore-btn,
+  .os-play-story-btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .os-backdrop {
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  }
+
+  .os-dialog {
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    border-radius: 14px;
+  }
+
+  .os-header {
+    padding: 8px 12px;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .os-brand-tag {
+    font-size: 10px;
+  }
+
+  .os-ambience-btn,
+  .os-skip-btn {
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+
+  .os-artwork-wrap {
+    padding: 8px 12px 0;
+    flex-shrink: 0;
+  }
+
+  .os-artwork-frame {
+    max-height: 30dvh;
+  }
+
+  .os-body {
+    padding: 10px 12px 8px;
+    gap: 5px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .os-beat-title {
+    font-size: 17px;
+    line-height: 1.22;
+  }
+
+  .os-beat-narrative {
+    font-size: 13px;
+    line-height: 1.44;
+  }
+
+  .os-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    flex-shrink: 0;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    background: rgba(18, 16, 20, 0.96);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+
+  .os-prev-btn,
+  .os-next-btn,
+  .os-explore-btn,
+  .os-play-story-btn {
+    min-height: 44px;
   }
 
   .os-kbd-hint {
@@ -469,11 +576,18 @@ const OPENING_STORY_SCOPED_CSS = `
   .os-final-actions {
     flex-direction: column-reverse;
     align-items: stretch;
+    gap: 8px;
   }
 
   .os-play-story-btn,
   .os-explore-btn {
     width: 100%;
+  }
+}
+
+@media (max-width: 767px) and (max-height: 620px) {
+  .os-artwork-frame {
+    max-height: 24dvh;
   }
 }
 
@@ -590,6 +704,7 @@ export class OpeningStoryModal {
     const backdrop = document.createElement('div');
     backdrop.className = 'os-backdrop';
     backdrop.setAttribute('data-testid', 'opening-story-modal');
+    backdrop.setAttribute('data-scroll-lock', 'true');
     backdrop.setAttribute('role', 'dialog');
     backdrop.setAttribute('aria-modal', 'true');
     backdrop.setAttribute('aria-labelledby', 'os-beat-title');
@@ -608,6 +723,7 @@ export class OpeningStoryModal {
     this.dialog = backdrop.querySelector<HTMLDivElement>('.os-dialog');
     this.bindControls();
     this.root.appendChild(backdrop);
+    syncBodyScrollLock();
     this.syncAmbienceButton();
 
     if (typeof window !== 'undefined') {
@@ -633,6 +749,7 @@ export class OpeningStoryModal {
       this.backdrop = null;
     }
     this.dialog = null;
+    syncBodyScrollLock();
 
     if (this.previouslyFocused && this.previouslyFocused.isConnected) {
       this.previouslyFocused.focus({ preventScroll: true });
@@ -873,6 +990,63 @@ export class OpeningStoryModal {
         this.close(true);
         this.callbacks.onExploreGames();
       });
+
+    let swipeStart: { x: number; y: number } | null = null;
+
+    const handleSwipeEnd = (endX: number, endY: number): void => {
+      if (!this.openState || !swipeStart) return;
+      const dx = endX - swipeStart.x;
+      const dy = endY - swipeStart.y;
+      swipeStart = null;
+      if (Math.abs(dx) <= 45 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
+      if (dx < 0 && this.currentBeat < OPENING_STORY_BEATS.length - 1) {
+        this.audio.playUiTap();
+        this.goToBeat(this.currentBeat + 1);
+      } else if (dx > 0 && this.currentBeat > 0) {
+        this.audio.playUiTap();
+        this.goToBeat(this.currentBeat - 1);
+      }
+    };
+
+    this.dialog?.addEventListener(
+      'touchstart',
+      (ev: TouchEvent) => {
+        if (ev.touches.length !== 1) {
+          swipeStart = null;
+          return;
+        }
+        const touch = ev.touches[0];
+        swipeStart = { x: touch.clientX, y: touch.clientY };
+      },
+      { passive: true },
+    );
+
+    this.dialog?.addEventListener(
+      'touchend',
+      (ev: TouchEvent) => {
+        const touch = ev.changedTouches[0];
+        if (!touch) return;
+        handleSwipeEnd(touch.clientX, touch.clientY);
+      },
+      { passive: true },
+    );
+
+    this.dialog?.addEventListener('touchcancel', () => {
+      swipeStart = null;
+    });
+
+    this.dialog?.addEventListener('pointerdown', (ev: PointerEvent) => {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      swipeStart = { x: ev.clientX, y: ev.clientY };
+    });
+
+    this.dialog?.addEventListener('pointerup', (ev: PointerEvent) => {
+      handleSwipeEnd(ev.clientX, ev.clientY);
+    });
+
+    this.dialog?.addEventListener('pointercancel', () => {
+      swipeStart = null;
+    });
   }
 
   private goToBeat(index: number): void {

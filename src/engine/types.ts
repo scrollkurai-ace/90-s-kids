@@ -156,6 +156,9 @@ export interface DailySaveState {
   history: Record<string, DailyCompletionEntry>;
 }
 
+export type ThemePreference = 'system' | 'day' | 'night';
+export type EffectiveTheme = 'day' | 'night';
+
 export type StreetGameId =
   | 'goli'
   | 'lagori'
@@ -213,6 +216,7 @@ export interface IAudioEngine {
   playVictoryFanfare(): void;
   playDefeatTone(): void;
   playUiTap(): void;
+  playComboChime?(combo?: number): void;
   playStoneShatter(): void;
   playStoneStack(stepIndex: number): void;
   playWoodCrack(power: number): void;

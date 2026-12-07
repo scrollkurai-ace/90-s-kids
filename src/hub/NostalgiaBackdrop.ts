@@ -7,6 +7,8 @@
  * dusk fireflies (`prefers-reduced-motion` aware + pause/resume lifecycle).
  */
 
+import { themeManager } from '../engine/theme';
+import type { EffectiveTheme } from '../engine/types';
 import { renderVillageSceneFallbackSvg, VILLAGE_ARTWORK_PATHS } from './villageArtwork';
 
 export interface BackdropMoodConfig {
@@ -170,6 +172,42 @@ const BACKDROP_SCOPED_CSS = `
   filter: saturate(1.04) contrast(1.06) brightness(0.88);
 }
 
+.nostalgia-backdrop[data-theme='day'] {
+  background: #f6ead8;
+}
+
+.nostalgia-backdrop[data-theme='day'] .nostalgia-village-img {
+  filter: saturate(1.14) contrast(0.97) brightness(1.13) sepia(0.1);
+}
+
+.nostalgia-backdrop[data-theme='day'] .nostalgia-dusk-wash {
+  background: radial-gradient(
+    ellipse 92% 66% at 64% 18%,
+    rgba(251, 191, 36, 0.24) 0%,
+    rgba(245, 158, 11, 0.08) 52%,
+    transparent 78%
+  );
+}
+
+.nostalgia-backdrop[data-theme='day'] .nostalgia-lamp-cone {
+  background: radial-gradient(
+    circle at 56% 20%,
+    rgba(254, 240, 138, 0.24) 0%,
+    rgba(251, 191, 36, 0.08) 38%,
+    transparent 66%
+  );
+  opacity: 0.22;
+}
+
+.nostalgia-backdrop[data-theme='day'] .nostalgia-vignette {
+  background: radial-gradient(
+    ellipse 76% 72% at 50% 48%,
+    rgba(247, 239, 226, 0.70) 0%,
+    rgba(247, 237, 222, 0.78) 55%,
+    rgba(246, 234, 216, 0.86) 100%
+  );
+}
+
 .nostalgia-dusk-wash {
   position: absolute;
   inset: 0;
@@ -263,6 +301,9 @@ export class NostalgiaBackdrop {
   private lampIntensity = DEFAULT_MOODS['6:15'].lampIntensity;
   private sunWarmth = DEFAULT_MOODS['6:15'].sunWarmth;
   private fireflyBoost = DEFAULT_MOODS['6:15'].fireflyBoost;
+  private theme: EffectiveTheme = 'night';
+  private unsubscribeTheme: (() => void) | null = null;
+  private themeAttrObserver: MutationObserver | null = null;
 
   private readonly onResize = (): void => {
     this.resizeCanvas();
@@ -382,10 +423,53 @@ export class NostalgiaBackdrop {
       this.reducedMotionQuery.addEventListener('change', this.onMotionChange);
     }
 
+    const docTheme =
+      typeof document !== 'undefined'
+        ? document.documentElement?.getAttribute('data-theme')
+        : null;
+    const initialTheme: EffectiveTheme =
+      docTheme === 'day' || docTheme === 'night'
+        ? docTheme
+        : themeManager.getEffectiveTheme();
+    this.setTheme(initialTheme);
+
+    this.unsubscribeTheme = themeManager.subscribe((state) => {
+      this.setTheme(state.effective);
+    });
+
+    if (
+      typeof MutationObserver === 'function' &&
+      typeof document !== 'undefined' &&
+      document.documentElement
+    ) {
+      this.themeAttrObserver = new MutationObserver(() => {
+        if (this.destroyed) return;
+        const attr = document.documentElement.getAttribute('data-theme');
+        if (attr === 'day' || attr === 'night') {
+          if (attr !== this.theme) {
+            this.setTheme(attr);
+          }
+        }
+      });
+      this.themeAttrObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+    }
+
     if (this.prefersReducedMotion()) {
       this.drawAmbientStatic();
     } else {
       this.startLoop();
+    }
+  }
+
+  setTheme(theme: EffectiveTheme): void {
+    if (this.destroyed) return;
+    this.theme = theme === 'day' ? 'day' : 'night';
+    this.root.setAttribute('data-theme', this.theme);
+    if (this.prefersReducedMotion() || this.paused) {
+      this.drawAmbientStatic();
     }
   }
 
@@ -442,6 +526,14 @@ export class NostalgiaBackdrop {
     }
     if (this.reducedMotionQuery && typeof this.reducedMotionQuery.removeEventListener === 'function') {
       this.reducedMotionQuery.removeEventListener('change', this.onMotionChange);
+    }
+    if (this.unsubscribeTheme) {
+      this.unsubscribeTheme();
+      this.unsubscribeTheme = null;
+    }
+    if (this.themeAttrObserver) {
+      this.themeAttrObserver.disconnect();
+      this.themeAttrObserver = null;
     }
     this.root.remove();
 
@@ -600,6 +692,9 @@ export class NostalgiaBackdrop {
     this.drawNeemFoliageShadows(0, true);
     this.drawTungstenHalos(0, true);
     for (const p of this.particles) {
+      if (this.theme === 'day' && p.kind === 'firefly') {
+        continue;
+      }
       this.drawParticle(p, p.alpha * 0.55);
     }
   }
@@ -623,8 +718,9 @@ export class NostalgiaBackdrop {
         if (p.u > 0.84) p.u = 0.3;
 
         const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * p.speed + p.phase);
-        this.drawParticle(p, p.alpha * pulse * this.sunWarmth);
-      } else {
+        const dayBoost = this.theme === 'day' ? 1.15 : 1;
+        this.drawParticle(p, p.alpha * pulse * this.sunWarmth * dayBoost);
+      } else if (this.theme === 'night') {
         p.u += (p.vu + Math.sin(elapsedSec * 0.85 + p.phase) * 0.005) * dt;
         p.v += (p.vv + Math.cos(elapsedSec * 0.65 + p.phase) * 0.004) * dt;
 
@@ -641,6 +737,12 @@ export class NostalgiaBackdrop {
 
   private drawTungstenHalos(elapsedSec: number, staticMode: boolean): void {
     if (!this.ctx) return;
+    if (this.theme === 'day') {
+      // Soft afternoon sun sheen instead of evening tungsten streetlamp cone
+      const sunCenter = this.projectScenePoint(0.64, 0.16);
+      this.drawBulbHalo(sunCenter.x, sunCenter.y, 170 * sunCenter.scale, 0.14);
+      return;
+    }
     const intensity = clampVal(this.lampIntensity, 0.6, 1.4);
 
     // Subtle multi-frequency warm tungsten filament flicker
@@ -718,9 +820,14 @@ export class NostalgiaBackdrop {
       this.ctx.save();
       this.ctx.translate(pt.x + driftX, pt.y);
       this.ctx.rotate(cluster.baseAngle + sway);
-      this.ctx.fillStyle = cluster.isGroundShadow
-        ? 'rgba(10, 8, 12, 0.16)'
-        : 'rgba(8, 10, 9, 0.22)';
+      this.ctx.fillStyle =
+        this.theme === 'day'
+          ? cluster.isGroundShadow
+            ? 'rgba(78, 56, 32, 0.09)'
+            : 'rgba(64, 52, 28, 0.12)'
+          : cluster.isGroundShadow
+            ? 'rgba(10, 8, 12, 0.16)'
+            : 'rgba(8, 10, 9, 0.22)';
 
       // Draw a sprig of 5 tapered neem leaflets
       for (let i = -2; i <= 2; i++) {
@@ -748,13 +855,17 @@ export class NostalgiaBackdrop {
 
     const safeAlpha = clampVal(alpha, 0, 0.85);
     const rgb =
-      p.kind === 'mote'
+      this.theme === 'day'
         ? p.warmGold
-          ? '253, 224, 71'
-          : '251, 146, 60'
-        : p.warmGold
-          ? '254, 240, 138'
-          : '250, 204, 21';
+          ? '217, 119, 6'
+          : '245, 158, 11'
+        : p.kind === 'mote'
+          ? p.warmGold
+            ? '253, 224, 71'
+            : '251, 146, 60'
+          : p.warmGold
+            ? '254, 240, 138'
+            : '250, 204, 21';
 
     const haloRadius = p.radius * (p.kind === 'firefly' ? 3.8 : 2.6);
 

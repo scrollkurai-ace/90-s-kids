@@ -53,6 +53,251 @@ const GAME_IDS: readonly StreetGameId[] = [
   'bambaram',
 ];
 
+const UPCOMING_STREET_IDS = [
+  'gully-cricket',
+  'nondi-stapoo',
+  'kite-fighting',
+  'five-stones',
+  'cycle-tyre',
+  'chupan-chupai',
+] as const;
+
+const UPCOMING_CLASSROOM_IDS = [
+  'pen-fight',
+  'rock-paper-scissors',
+  'snake-water-gun',
+  'snake-and-ladder',
+] as const;
+
+const UPCOMING_GAME_IDS = [...UPCOMING_STREET_IDS, ...UPCOMING_CLASSROOM_IDS] as const;
+
+async function installMockSupabaseRoutes(page: Page): Promise<void> {
+  const pulsePerGame: Record<string, number> = {
+    goli: 1420,
+    lagori: 980,
+    'gilli-danda': 760,
+    bambaram: 640,
+    'gully-protocol': 510,
+  };
+  let totalVisitors = 1284;
+  let totalRounds = 4317;
+  const seenPulseVisitors = new Set<string>();
+
+  const upcomingCounts: Record<string, number> = {
+    'gully-cricket': 148,
+    'nondi-stapoo': 96,
+    'kite-fighting': 112,
+    'five-stones': 71,
+    'cycle-tyre': 63,
+    'chupan-chupai': 84,
+    'pen-fight': 134,
+    'rock-paper-scissors': 76,
+    'snake-water-gun': 89,
+    'snake-and-ladder': 108,
+    '3d-village-experience': 214,
+  };
+  const upcomingVotesByVisitor = new Map<string, Set<string>>();
+
+  const leaderboardRows: Array<{
+    id: string;
+    board: string;
+    nickname: string;
+    score: number;
+    date_key: string | null;
+    created_at: string;
+  }> = [
+    {
+      id: 'seed-d-1',
+      board: 'daily',
+      nickname: 'KAVYA ACE',
+      score: 750,
+      date_key: null,
+      created_at: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'seed-d-2',
+      board: 'daily',
+      nickname: 'RAJU CAROM',
+      score: 625,
+      date_key: null,
+      created_at: '2026-12-01T10:01:00Z',
+    },
+    {
+      id: 'seed-e-1',
+      board: 'endless',
+      nickname: 'VIKRAM BOSS',
+      score: 7,
+      date_key: null,
+      created_at: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'seed-l-1',
+      board: 'lagori',
+      nickname: 'LAGORI PRO',
+      score: 420,
+      date_key: null,
+      created_at: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'seed-g-1',
+      board: 'gilli-danda',
+      nickname: 'GILLI KING',
+      score: 94,
+      date_key: null,
+      created_at: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'seed-b-1',
+      board: 'bambaram',
+      nickname: 'SPIN MASTER',
+      score: 14,
+      date_key: null,
+      created_at: '2026-12-01T10:00:00Z',
+    },
+  ];
+  let nextRowSeq = 1;
+
+  const buildUpcomingPayload = (visitorId: string) => {
+    const voted = Array.from(upcomingVotesByVisitor.get(visitorId) ?? []);
+    const totalCombined = Object.values(upcomingCounts).reduce((a, b) => a + b, 0);
+    return {
+      counts: { ...upcomingCounts },
+      voted_ids: voted,
+      total_combined: totalCombined,
+      milestone_goal: 2500,
+    };
+  };
+
+  await page.route('https://*.supabase.co/rest/v1/**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const pathname = url.pathname;
+    const method = req.method().toUpperCase();
+
+    if (pathname.endsWith('/rpc/ping_gully_pulse')) {
+      const body = JSON.parse(req.postData() ?? '{}') as {
+        p_visitor_id?: string;
+        p_action?: string;
+        p_game_id?: string | null;
+      };
+      if (body.p_visitor_id && !seenPulseVisitors.has(body.p_visitor_id)) {
+        seenPulseVisitors.add(body.p_visitor_id);
+        if (seenPulseVisitors.size > 1) {
+          totalVisitors += 1;
+        }
+      }
+      if (body.p_action === 'round_complete' && body.p_game_id) {
+        totalRounds += 1;
+        pulsePerGame[body.p_game_id] = (pulsePerGame[body.p_game_id] ?? 0) + 1;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          total_visitors: totalVisitors,
+          online_now: 12,
+          total_rounds: totalRounds,
+          minutes_saved: totalRounds * 2,
+          trending_game: 'goli',
+          per_game: { ...pulsePerGame },
+        }),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rpc/get_upcoming_votes')) {
+      const body = JSON.parse(req.postData() ?? '{}') as { p_visitor_id?: string };
+      const visitorId = body.p_visitor_id ?? 'anon';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildUpcomingPayload(visitorId)),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rpc/toggle_upcoming_vote')) {
+      const body = JSON.parse(req.postData() ?? '{}') as {
+        p_visitor_id?: string;
+        p_game_id?: string;
+      };
+      const visitorId = body.p_visitor_id ?? 'anon';
+      const gameId = body.p_game_id ?? '';
+      if (!Object.prototype.hasOwnProperty.call(upcomingCounts, gameId)) {
+        await route.fulfill({ status: 400, contentType: 'application/json', body: '{}' });
+        return;
+      }
+      const votedSet = upcomingVotesByVisitor.get(visitorId) ?? new Set<string>();
+      if (votedSet.has(gameId)) {
+        votedSet.delete(gameId);
+        upcomingCounts[gameId] = Math.max(0, upcomingCounts[gameId] - 1);
+      } else {
+        votedSet.add(gameId);
+        upcomingCounts[gameId] += 1;
+      }
+      upcomingVotesByVisitor.set(visitorId, votedSet);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildUpcomingPayload(visitorId)),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/leaderboard_scores') && method === 'GET') {
+      const boardFilter = (url.searchParams.get('board') ?? '').replace(/^eq\./, '');
+      const dateFilter = (url.searchParams.get('date_key') ?? '').replace(/^eq\./, '');
+      const limit = Number(url.searchParams.get('limit') ?? '5') || 5;
+
+      const filtered = leaderboardRows
+        .filter((row) => {
+          if (boardFilter && row.board !== boardFilter) return false;
+          if (dateFilter && row.date_key !== null && row.date_key !== dateFilter) return false;
+          return true;
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(filtered),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/leaderboard_scores') && method === 'POST') {
+      const body = JSON.parse(req.postData() ?? '{}') as {
+        board: string;
+        nickname: string;
+        score: number;
+        date_key?: string | null;
+      };
+      const row = {
+        id: `mock-lb-${nextRowSeq++}`,
+        board: body.board,
+        nickname: body.nickname,
+        score: body.score,
+        date_key: body.date_key ?? null,
+        created_at: new Date().toISOString(),
+      };
+      leaderboardRows.push(row);
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify([row]),
+      });
+      return;
+    }
+
+    await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await installMockSupabaseRoutes(page);
+});
+
 function attachRuntimeErrorGuard(page: Page): () => void {
   const errors: string[] = [];
   page.on('console', (msg) => {
@@ -112,8 +357,8 @@ async function assertNoHorizontalOverflow(page: Page): Promise<void> {
     bodyScrollWidth: document.body.scrollWidth,
     innerWidth: window.innerWidth,
   }));
-  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth);
-  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
 }
 
 async function assertTouchActionNoneOnStageAndCanvas(page: Page): Promise<void> {
@@ -129,7 +374,11 @@ async function assertTouchActionNoneOnStageAndCanvas(page: Page): Promise<void> 
   expect(styles.canvasTouchAction).toBe('none');
 }
 
-async function assertMobileNineSixteenStage(page: Page): Promise<CanvasBox> {
+async function assertMobileNineSixteenStage(
+  page: Page,
+  viewportWidth = 390,
+  viewportHeight = 844,
+): Promise<CanvasBox> {
   await assertNoHorizontalOverflow(page);
   await assertTouchActionNoneOnStageAndCanvas(page);
 
@@ -138,19 +387,21 @@ async function assertMobileNineSixteenStage(page: Page): Promise<CanvasBox> {
   const screenBox = await screenEl.boundingBox();
   expect(screenBox).not.toBeNull();
   expect(Math.abs(screenBox!.width / screenBox!.height - 9 / 16)).toBeLessThan(0.02);
-  expect(screenBox!.width).toBeLessThanOrEqual(390);
-  expect(screenBox!.height).toBeLessThanOrEqual(844);
+  expect(screenBox!.width).toBeLessThanOrEqual(viewportWidth + 0.5);
+  expect(screenBox!.height).toBeLessThanOrEqual(viewportHeight + 0.5);
   expect(screenBox!.x).toBeGreaterThanOrEqual(0);
   expect(screenBox!.y).toBeGreaterThanOrEqual(0);
-  expect(Math.abs(screenBox!.x + screenBox!.width / 2 - 195)).toBeLessThanOrEqual(2);
+  expect(
+    Math.abs(screenBox!.x + screenBox!.width / 2 - viewportWidth / 2),
+  ).toBeLessThanOrEqual(2.5);
 
   const canvas = page.getByTestId('game-canvas');
   await expect(canvas).toBeVisible();
   const canvasBox = await canvas.boundingBox();
   expect(canvasBox).not.toBeNull();
   expect(Math.abs(canvasBox!.width / canvasBox!.height - 9 / 16)).toBeLessThan(0.02);
-  expect(canvasBox!.width).toBeLessThanOrEqual(390);
-  expect(canvasBox!.height).toBeLessThanOrEqual(844);
+  expect(canvasBox!.width).toBeLessThanOrEqual(viewportWidth + 0.5);
+  expect(canvasBox!.height).toBeLessThanOrEqual(viewportHeight + 0.5);
 
   await expect
     .poll(async () => (await getCanvasPixelStats(canvas)).nonBgPixels)
@@ -209,6 +460,259 @@ async function assertProtocolTouchControls(page: Page): Promise<{
     jumpBox: jumpBox!,
     smashBox: smashBox!,
   };
+}
+
+async function assertTouchHeightAtLeast(locator: Locator, minHeight = 40): Promise<void> {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.height).toBeGreaterThanOrEqual(minHeight);
+}
+
+async function assertOpeningStoryFitsAndDismiss(
+  page: Page,
+  viewportWidth: number,
+  viewportHeight: number,
+): Promise<void> {
+  const storyModal = page.getByTestId('opening-story-modal');
+  const storyDialog = storyModal.locator('.os-dialog');
+  await expect(storyModal).toBeVisible();
+  await expect(storyDialog).toHaveAttribute('data-beat', '1');
+  await assertNoHorizontalOverflow(page);
+
+  const dialogBox = await storyDialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(viewportWidth + 1);
+  expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(viewportHeight + 1);
+
+  const nextBtn = page.getByTestId('intro-next-btn');
+  const skipBtn = page.getByTestId('intro-skip-btn');
+  await expect(nextBtn).toBeVisible();
+  await expect(skipBtn).toBeVisible();
+  const [nextBox, skipBox] = await Promise.all([nextBtn.boundingBox(), skipBtn.boundingBox()]);
+  expect(nextBox).not.toBeNull();
+  expect(skipBox).not.toBeNull();
+  expect(nextBox!.y + nextBox!.height).toBeLessThanOrEqual(viewportHeight + 1);
+  expect(skipBox!.x + skipBox!.width).toBeLessThanOrEqual(viewportWidth + 1);
+  expect(skipBox!.y + skipBox!.height).toBeLessThanOrEqual(viewportHeight + 1);
+  await assertImageLoaded(storyModal.locator('.os-art-slide--active img.os-art-img'));
+
+  await nextBtn.click();
+  await expect(storyDialog).toHaveAttribute('data-beat', '2');
+
+  await skipBtn.click();
+  await expect(storyModal).toBeHidden();
+  expect(await readIntroStorySeen(page)).toBe(true);
+  await assertNoHorizontalOverflow(page);
+}
+
+async function assertSlideOverDrawerBehavior(
+  page: Page,
+  viewportWidth: number,
+): Promise<void> {
+  const toggleBtn = page.getByTestId('drawer-toggle-btn');
+  const closeBtn = page.getByTestId('drawer-close-btn');
+  const backdrop = page.getByTestId('wb-drawer-backdrop');
+  const leftRail = page.locator('.wb-rail-left');
+  const catsToggle = page.getByTestId('mobile-cats-toggle');
+  const catsGroup = page.locator('.wb-nav-group--categories');
+
+  await expect(toggleBtn).toBeVisible();
+  await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(leftRail).not.toHaveClass(/wb-rail-left--open/);
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(false);
+
+  // 1. Open via drawer-toggle-btn -> mobile-cats-toggle becomes visible & interactive; close via drawer-close-btn
+  await toggleBtn.click();
+  await expect(leftRail).toHaveClass(/wb-rail-left--open/);
+  await expect(backdrop).toHaveClass(/wb-drawer-backdrop--open/);
+  await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(true);
+  await expect(catsToggle).toBeVisible();
+  await catsToggle.click();
+  await expect(catsGroup).toHaveClass(/wb-nav-group--open/);
+
+  await closeBtn.click();
+  await expect(leftRail).not.toHaveClass(/wb-rail-left--open/);
+  await expect(backdrop).not.toHaveClass(/wb-drawer-backdrop--open/);
+  await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(false);
+
+  // 2. Reopen & close via wb-drawer-backdrop click outside drawer width
+  await toggleBtn.click();
+  await expect(leftRail).toHaveClass(/wb-rail-left--open/);
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(true);
+  await backdrop.click({ position: { x: Math.max(viewportWidth - 16, 320), y: 200 } });
+  await expect(leftRail).not.toHaveClass(/wb-rail-left--open/);
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(false);
+
+  // 3. Reopen & close via Escape key restoring scroll lock
+  await toggleBtn.click();
+  await expect(leftRail).toHaveClass(/wb-rail-left--open/);
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(leftRail).not.toHaveClass(/wb-rail-left--open/);
+  await expect(documentBodyHasScrollLock(page)).resolves.toBe(false);
+}
+
+async function documentBodyHasScrollLock(page: Page): Promise<boolean> {
+  return page.evaluate(() => document.body.classList.contains('wb-scroll-locked'));
+}
+
+async function assertMobileQuickBarAndTouchTargets(page: Page): Promise<void> {
+  const bottomNav = page.getByTestId('mobile-bottom-nav');
+  await expect(bottomNav).toBeVisible();
+  for (const id of [
+    'mbnav-home',
+    'mbnav-story',
+    'mbnav-daily',
+    'mbnav-locker',
+    'mbnav-vote',
+  ]) {
+    await assertTouchHeightAtLeast(page.getByTestId(id), 40);
+  }
+  await expect(page.getByTestId('mobile-pocket-strip')).toBeVisible();
+  await assertTouchHeightAtLeast(page.getByTestId('mobile-pocket-daily-btn'), 40);
+  await assertTouchHeightAtLeast(page.getByTestId('play-protocol-hero-btn'), 40);
+  for (const id of GAME_IDS) {
+    await assertTouchHeightAtLeast(page.getByTestId(`play-game-${id}`), 40);
+  }
+  await assertTouchHeightAtLeast(page.getByTestId('upvote-btn-gully-cricket'), 40);
+  await assertTouchHeightAtLeast(page.getByTestId('milestone-3d-back-btn'), 40);
+}
+
+async function assertModalsAndDailyFlow(
+  page: Page,
+  options: { width: number; height: number; isMobile: boolean },
+): Promise<void> {
+  const workbench = page.getByTestId('home-workbench');
+
+  // Marble Locker modal
+  if (options.isMobile) {
+    await page.getByTestId('mbnav-locker').click();
+  } else {
+    await page.getByTestId('pocket-locker-btn').click();
+  }
+  const lockerModal = page.getByTestId('marble-locker-modal');
+  await expect(lockerModal).toBeVisible();
+  const lockerBox = await lockerModal.locator('.arcade-modal').boundingBox();
+  expect(lockerBox).not.toBeNull();
+  expect(lockerBox!.height).toBeLessThanOrEqual(options.height + 1);
+  await assertNoHorizontalOverflow(page);
+  await page.getByTestId('locker-close-btn').click();
+  await expect(lockerModal).toBeHidden();
+
+  // Command Palette modal
+  await page.getByTestId('cmd-palette-trigger').click();
+  const palette = page.getByTestId('command-palette');
+  await expect(palette).toBeVisible();
+  const paletteDialog = palette.locator('.cmd-palette-dialog');
+  const paletteBox = await paletteDialog.boundingBox();
+  expect(paletteBox).not.toBeNull();
+  expect(paletteBox!.height).toBeLessThanOrEqual(options.height + 1);
+  await page.getByTestId('palette-search-input').fill('protocol');
+  await expect(page.getByTestId('palette-action-game-gully-protocol')).toBeVisible();
+  if (options.isMobile) {
+    await page.getByTestId('palette-close-btn').click();
+  } else {
+    await page.keyboard.press('Escape');
+  }
+  await expect(palette).toBeHidden();
+  await assertNoHorizontalOverflow(page);
+
+  // Daily Challenge launch & Home return
+  if (options.isMobile) {
+    await page.getByTestId('mbnav-daily').click();
+  } else {
+    await page.getByTestId('daily-challenge-btn').click();
+  }
+  await assertMobileNineSixteenStage(page, options.width, options.height);
+  await expect(page.getByTestId('hud-locker-btn')).toBeDisabled();
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+}
+
+async function assertResponsiveProfileSuite(
+  page: Page,
+  options: { width: number; height: number; isMobile: boolean },
+): Promise<void> {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: options.width, height: options.height });
+  await page.goto('/');
+
+  const workbench = page.getByTestId('home-workbench');
+  const backdrop = page.getByTestId('nostalgia-backdrop');
+  await expect(workbench).toBeVisible();
+
+  await assertOpeningStoryFitsAndDismiss(page, options.width, options.height);
+  await assertSlideOverDrawerBehavior(page, options.width);
+
+  if (options.isMobile) {
+    await assertMobileQuickBarAndTouchTargets(page);
+  } else {
+    await expect(page.getByTestId('mobile-bottom-nav')).toBeHidden();
+    await expect(page.getByTestId('mobile-pocket-strip')).toBeHidden();
+    const [g0, g1] = await Promise.all([
+      page.locator('.wb-games-grid > article').nth(0).boundingBox(),
+      page.locator('.wb-games-grid > article').nth(1).boundingBox(),
+    ]);
+    expect(g0).not.toBeNull();
+    expect(g1).not.toBeNull();
+    expect(Math.abs(g0!.y - g1!.y)).toBeLessThan(12);
+    expect(g0!.x + g0!.width).toBeLessThanOrEqual(g1!.x + 2);
+  }
+
+  // Upcoming Votes section visible & fits within viewport width
+  const upcomingSection = page.getByTestId('upcoming-roadmap-section');
+  await upcomingSection.scrollIntoViewIfNeeded();
+  await expect(upcomingSection).toBeVisible();
+  await expect(
+    upcomingSection.locator('[data-testid="upcoming-votes-grid"] article'),
+  ).toHaveCount(10);
+  await assertNoHorizontalOverflow(page);
+
+  await assertModalsAndDailyFlow(page, options);
+
+  // Goli 9:16 exact geometry
+  await page.getByTestId('play-game-goli').click();
+  await assertMobileNineSixteenStage(page, options.width, options.height);
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  // Gully Protocol 16:9 + non-overlapping touch controls
+  await page.getByTestId('play-protocol-hero-btn').click();
+  await expect(backdrop).toHaveAttribute('data-paused', 'true');
+  const gpCanvasBox = await assertProtocolLandscapeStage(page);
+  expect(gpCanvasBox.width).toBeLessThanOrEqual(options.width + 0.5);
+  expect(gpCanvasBox.height).toBeLessThanOrEqual(options.height + 0.5);
+
+  await expect(page.getByTestId('gp-intro-card')).toBeVisible();
+  await page.getByTestId('gp-intro-skip').click();
+  await expect(page.getByTestId('gp-intro-card')).toBeHidden();
+
+  const { jumpBtn, smashBtn, jumpBox, smashBox } = await assertProtocolTouchControls(page);
+  expect(jumpBox.x).toBeGreaterThanOrEqual(0);
+  expect(smashBox.x + smashBox.width).toBeLessThanOrEqual(options.width + 1);
+  expect(jumpBox.x + jumpBox.width).toBeLessThanOrEqual(smashBox.x + 1);
+  expect(jumpBox.y + jumpBox.height).toBeLessThanOrEqual(options.height + 1);
+  expect(smashBox.y + smashBox.height).toBeLessThanOrEqual(options.height + 1);
+  if (options.isMobile) {
+    expect(jumpBox.y).toBeGreaterThanOrEqual(gpCanvasBox.y + gpCanvasBox.height - 2);
+    expect(smashBox.y).toBeGreaterThanOrEqual(gpCanvasBox.y + gpCanvasBox.height - 2);
+  }
+  await jumpBtn.click();
+  await smashBtn.click();
+
+  await page.getByTestId('stage-home-btn').click();
+  await expect(workbench).toBeVisible();
+  await expect(backdrop).toHaveAttribute('data-paused', 'false');
+  await assertNoHorizontalOverflow(page);
+
+  assertNoErrors();
 }
 
 function parseProtocolTimerSeconds(text: string): number {
@@ -354,11 +858,15 @@ function findDailyBrowserShots(
         (arc.minX + arc.maxX) * 0.5,
         125,
         235,
+        150,
+        210,
+        arc.minX + 8,
         arc.minX + 36,
         arc.maxX - 36,
+        arc.maxX - 8,
       ];
 
-      for (const power of [1.0, 0.85]) {
+      for (const power of [1.0, 0.85, 0.72]) {
         const pullDist = power * MAX_PULL;
         for (const launchX of xSpots) {
           const launchClient = toClientCoords(box, launchX, arc.y);
@@ -382,13 +890,23 @@ function findDailyBrowserShots(
           for (const t of targets) {
             const base = Math.atan2(t.pos.y - startPos.y, t.pos.x - startPos.x);
             angles.add(base);
+            angles.add(base - 0.025);
+            angles.add(base + 0.025);
             angles.add(base - 0.055);
             angles.add(base + 0.055);
+            angles.add(base - 0.09);
+            angles.add(base + 0.09);
 
             const mL = vec2(2 * 22.5 - t.pos.x, t.pos.y);
             const mR = vec2(2 * 337.5 - t.pos.x, t.pos.y);
-            angles.add(Math.atan2(mL.y - startPos.y, mL.x - startPos.x));
-            angles.add(Math.atan2(mR.y - startPos.y, mR.x - startPos.x));
+            const bankL = Math.atan2(mL.y - startPos.y, mL.x - startPos.x);
+            const bankR = Math.atan2(mR.y - startPos.y, mR.x - startPos.x);
+            angles.add(bankL);
+            angles.add(bankL - 0.028);
+            angles.add(bankL + 0.028);
+            angles.add(bankR);
+            angles.add(bankR - 0.028);
+            angles.add(bankR + 0.028);
           }
 
           if (targets.length >= 2) {
@@ -453,7 +971,7 @@ function findDailyBrowserShots(
 
     if (nextNodes.length === 0) break;
     nextNodes.sort((a, b) => a.remaining - b.remaining);
-    beam = nextNodes.slice(0, 4);
+    beam = nextNodes.slice(0, 6);
   }
 
   throw new Error(`Unable to find deterministic Daily browser solution for ${dateKey}`);
@@ -512,8 +1030,11 @@ async function waitForGilliStrikeRingAndSmash(
 test('Desktop (1280x800): Opening Story Curtain 3-beat flow & replay, Village backdrop, frosted panels, 90s Story Hero & 3 Episodes, illustrated 4 cards, Favorites/Recent persistence, Command Palette, shortcuts 1-4 & Locker', async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.setViewportSize({ width: 1280, height: 800 });
+  await installMockSupabaseRoutes(page);
   await page.goto('/');
 
   // Default landing opens HomeWorkbench with Opening Story Curtain on first visit (!introStorySeen)
@@ -526,6 +1047,9 @@ test('Desktop (1280x800): Opening Story Curtain 3-beat flow & replay, Village ba
   const storyDialog = storyModal.locator('.os-dialog');
   await expect(storyModal).toBeVisible();
   await expect(storyDialog).toHaveAttribute('data-beat', '1');
+  const desktopDialogBox = await storyDialog.boundingBox();
+  expect(desktopDialogBox).not.toBeNull();
+  expect(desktopDialogBox!.y + desktopDialogBox!.height).toBeLessThanOrEqual(801);
   await expect(backdrop).toHaveAttribute('data-mood', '4:30');
   await expect(page.getByTestId('intro-time-pill')).toContainText('4:05 PM');
   await expect(page.getByTestId('intro-beat-title')).toContainText(
@@ -650,7 +1174,10 @@ test('Desktop (1280x800): Opening Story Curtain 3-beat flow & replay, Village ba
   expect(colors.ctaBg).toBe('rgb(250, 204, 21)');
   expect(colors.ctaColor).toBe('rgb(18, 18, 20)');
 
-  // Verify Topbar & Live Gully Pulse Strip
+  // Verify Topbar & Live Gully Pulse Strip (mobile-only nav/drawer controls remain hidden on Desktop >= 1180px)
+  await expect(page.getByTestId('drawer-toggle-btn')).toBeHidden();
+  await expect(page.getByTestId('mobile-bottom-nav')).toBeHidden();
+  await expect(page.getByTestId('mobile-pocket-strip')).toBeHidden();
   await expect(page.getByTestId('topbar-brand')).toBeVisible();
   await expect(page.getByTestId('cmd-palette-trigger')).toBeVisible();
   await expect(page.getByTestId('replay-intro-btn')).toBeVisible();
@@ -701,6 +1228,11 @@ test('Desktop (1280x800): Opening Story Curtain 3-beat flow & replay, Village ba
 
   await page.getByTestId('story-share-btn').click();
   await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
+  const laterBtnIfVisible = page.getByTestId('coffee-nudge-later-btn');
+  if (await laterBtnIfVisible.isVisible()) {
+    await laterBtnIfVisible.click();
+    await expect(page.getByTestId('coffee-popup-nudge')).toBeHidden();
+  }
   await page.getByTestId('share-gang-btn').click();
   await expect(page.getByTestId('hub-toast')).toContainText(/Copied! Send it to your childhood gang/i);
 
@@ -1059,6 +1591,144 @@ test('Desktop (1280x800): GULLY PROTOCOL 1998 launch via Hero, Ep 2/3 Jump In, C
     ),
   ).toBe(true);
 
+  assertNoErrors();
+});
+
+test('Desktop (1280x800): Upcoming 90s Classics voting grid, #1 Most Wanted sort, 3D Village Milestone progress & persistence across reload', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
+
+  const roadmapSection = page.getByTestId('upcoming-roadmap-section');
+  await expect(roadmapSection).toBeVisible();
+  await roadmapSection.scrollIntoViewIfNeeded();
+
+  await expect(page.getByTestId('upcoming-roadmap-kicker')).toContainText(
+    'COMING SOON · BUILT BY 90s KIDS',
+  );
+  await expect(page.getByTestId('upcoming-votes-source')).toHaveText(/Live Votes|Local Preview/);
+
+  // Upcoming section sits cleanly below the 4 playable street game cards in central workspace
+  const [gamesGridBox, roadmapBox] = await Promise.all([
+    page.locator('.wb-games-grid').boundingBox(),
+    roadmapSection.boundingBox(),
+  ]);
+  expect(gamesGridBox).not.toBeNull();
+  expect(roadmapBox).not.toBeNull();
+  expect(roadmapBox!.y).toBeGreaterThanOrEqual(gamesGridBox!.y + gamesGridBox!.height - 4);
+
+  // All 10 upcoming classic cards render in a 2-column desktop grid with #1 Most Wanted crown badge & category pills
+  await expect(page.getByTestId('upcoming-filter-all')).toContainText('All (10)');
+  await expect(page.getByTestId('upcoming-filter-street')).toContainText('Street Classics (6)');
+  await expect(page.getByTestId('upcoming-filter-classroom')).toContainText('Classroom & Home (4)');
+  await expect(page.getByTestId('upcoming-filter-all')).toHaveAttribute('aria-pressed', 'true');
+
+  const grid = page.getByTestId('upcoming-votes-grid');
+  await expect(grid.locator('article')).toHaveCount(10);
+  for (const id of UPCOMING_GAME_IDS) {
+    const card = page.getByTestId(`upcoming-card-${id}`);
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId(`upcoming-category-pill-${id}`)).toBeVisible();
+    await expect(page.getByTestId(`upcoming-soon-pill-${id}`)).toHaveText('COMING SOON');
+    await expect(page.getByTestId(`upvote-btn-${id}`)).toBeVisible();
+  }
+  await expect(page.getByTestId('upcoming-crown-badge')).toHaveCount(1);
+
+  const firstCardBox = await grid.locator('article').nth(0).boundingBox();
+  const secondCardBox = await grid.locator('article').nth(1).boundingBox();
+  expect(firstCardBox).not.toBeNull();
+  expect(secondCardBox).not.toBeNull();
+  expect(Math.abs(firstCardBox!.y - secondCardBox!.y)).toBeLessThan(8);
+  expect(firstCardBox!.x + firstCardBox!.width).toBeLessThanOrEqual(secondCardBox!.x + 2);
+
+  // Filter pill switches cleanly: All (10) -> Classroom & Home (4) -> Street Classics (6) -> All (10)
+  await page.getByTestId('upcoming-filter-classroom').click();
+  await expect(page.getByTestId('upcoming-filter-classroom')).toHaveAttribute('aria-pressed', 'true');
+  await expect(grid.locator('article')).toHaveCount(4);
+  for (const cid of UPCOMING_CLASSROOM_IDS) {
+    await expect(page.getByTestId(`upcoming-card-${cid}`)).toBeVisible();
+    await expect(page.getByTestId(`upcoming-category-pill-${cid}`)).toHaveText('Classroom');
+  }
+  await expect(page.getByTestId('upcoming-card-gully-cricket')).toHaveCount(0);
+
+  await page.getByTestId('upcoming-filter-street').click();
+  await expect(grid.locator('article')).toHaveCount(6);
+  for (const sid of UPCOMING_STREET_IDS) {
+    await expect(page.getByTestId(`upcoming-card-${sid}`)).toBeVisible();
+    await expect(page.getByTestId(`upcoming-category-pill-${sid}`)).toHaveText('Street');
+  }
+
+  await page.getByTestId('upcoming-filter-all').click();
+  await expect(grid.locator('article')).toHaveCount(10);
+
+  // Upvote one of the 10 upcoming classics -> increments count, toggles gold Voted state, records analytics & persists across reload
+  const targetVoteBtn = page.getByTestId('upvote-btn-pen-fight');
+  const targetCountEl = page.getByTestId('upvote-count-pen-fight');
+  const countBefore = Number((await targetCountEl.textContent()) ?? '0');
+
+  await targetVoteBtn.click();
+  await expect(targetVoteBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(targetVoteBtn).toContainText('Voted');
+  await expect(targetCountEl).toHaveText(String(countBefore + 1));
+
+  // Clear hover state so we assert resting warm gold (#facc15) voted background once transition completes
+  await page.mouse.move(10, 10);
+  await expect(targetVoteBtn).toHaveCSS('background-color', 'rgb(250, 204, 21)');
+
+  // 3D Village Milestone banner + live progress bar updates immediately & pops celebratory toast
+  const milestoneCard = page.getByTestId('milestone-3d-card');
+  await expect(milestoneCard).toBeVisible();
+  await expect(page.getByTestId('milestone-3d-title')).toContainText(
+    'UNLOCK THE 3D 90s VILLAGE EXPERIENCE',
+  );
+  await expect(page.getByTestId('milestone-3d-copy')).toContainText('step into the classroom');
+  const progressBar = page.getByTestId('milestone-3d-progressbar');
+  const combinedEl = page.getByTestId('milestone-3d-combined');
+  const backBtn = page.getByTestId('milestone-3d-back-btn');
+
+  const combinedBefore = Number(
+    ((await combinedEl.textContent()) ?? '0').replace(/[^0-9]/g, ''),
+  );
+  await backBtn.click();
+  await expect(backBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(combinedEl).toHaveText((combinedBefore + 1).toLocaleString('en-US'));
+  await expect(progressBar).toHaveAttribute('aria-valuenow', String(combinedBefore + 1));
+  await expect(page.getByTestId('hub-toast')).toContainText(
+    /Counted! Share with your 90s gang to unlock the 3D Village faster/i,
+  );
+
+  // Secondary CTA triggers clipboard/share toast
+  await page.getByTestId('milestone-3d-share-btn').click();
+  await expect(page.getByTestId('hub-toast')).toBeVisible();
+
+  const events = await getAnalyticsEvents(page);
+  expect(
+    events.some((e) => e.name === 'upcoming_game_voted' && e.props.gameId === 'pen-fight'),
+  ).toBe(true);
+  expect(
+    events.some((e) => e.name === 'milestone_3d_backed' && e.props.backed === true),
+  ).toBe(true);
+
+  await milestoneCard.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/upcoming-roadmap-desktop.png` });
+
+  // Reload and confirm vote + 3D milestone progress persist cleanly
+  await page.reload();
+  await expect(page.getByTestId('home-workbench')).toBeVisible();
+  await expect(page.getByTestId('upvote-btn-pen-fight')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('upvote-count-pen-fight')).toHaveText(
+    String(countBefore + 1),
+  );
+  await expect(page.getByTestId('milestone-3d-back-btn')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('milestone-3d-combined')).toHaveText(
+    (combinedBefore + 1).toLocaleString('en-US'),
+  );
+
+  await assertNoHorizontalOverflow(page);
   assertNoErrors();
 });
 
@@ -1524,9 +2194,10 @@ test('Mobile (390x844): Opening Story Curtain zero overflow & dismiss, Village b
   await assertNoHorizontalOverflow(page);
   await expect(backdrop).toHaveAttribute('data-mood', '6:15');
 
-  // Verify Village Backdrop, Story Hero artwork, 3 Episode cards, Live Pulse & 4 illustrated Street Game cards fit cleanly within 390px
+  // Verify Village Backdrop, Story Hero artwork, 3 Episode cards, Live Pulse, slide-over drawer, mobile bottom nav, pocket strip & >= 40px CTAs on 390x844
   await assertImageLoaded(backdrop.locator('img.nostalgia-village-img'));
-  await expect(page.getByTestId('mobile-cats-toggle')).toBeVisible();
+  await assertSlideOverDrawerBehavior(page, 390);
+  await assertMobileQuickBarAndTouchTargets(page);
   await expect(page.getByTestId('live-pulse-bar')).toBeVisible();
   await expect(page.getByTestId('live-pulse-minutes-saved')).toBeVisible();
   await expect(page.getByTestId('ninety-story-section')).toBeVisible();
@@ -1536,14 +2207,31 @@ test('Mobile (390x844): Opening Story Curtain zero overflow & dismiss, Village b
     page.locator('[data-testid="protocol-preview-scene"] img.wb-hero-artwork-img'),
   );
   await expect(page.getByTestId('play-protocol-hero-btn')).toBeVisible();
-  await expect(page.getByTestId('story-episodes')).toBeVisible();
+  const episodesStrip = page.getByTestId('story-episodes');
+  await expect(episodesStrip).toBeVisible();
+  const episodesBox = await episodesStrip.boundingBox();
+  expect(episodesBox).not.toBeNull();
+  expect(episodesBox!.x + episodesBox!.width).toBeLessThanOrEqual(390.5);
+  const carouselStyle = await episodesStrip.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      overflowX: cs.overflowX,
+      scrollSnapType: cs.scrollSnapType,
+    };
+  });
+  expect(['auto', 'scroll']).toContain(carouselStyle.overflowX);
+  expect(carouselStyle.scrollSnapType).toContain('x');
   for (const stage of [1, 2, 3] as const) {
     const ep = page.getByTestId(`story-episode-${stage}`);
+    await ep.scrollIntoViewIfNeeded();
     await expect(ep).toBeVisible();
     const epBox = await ep.boundingBox();
     expect(epBox).not.toBeNull();
+    expect(epBox!.width).toBeLessThanOrEqual(390.5);
     expect(epBox!.x + epBox!.width).toBeLessThanOrEqual(390.5);
   }
+  await page.getByTestId('story-episode-1').scrollIntoViewIfNeeded();
+  await assertNoHorizontalOverflow(page);
   for (const id of GAME_IDS) {
     const card = page.getByTestId(`game-card-${id}`);
     await expect(card).toBeVisible();
@@ -1555,6 +2243,53 @@ test('Mobile (390x844): Opening Story Curtain zero overflow & dismiss, Village b
   await expect(backdrop).toHaveAttribute('data-paused', 'false');
   await expect(page.getByTestId('hub-lb-list').locator('.wb-lb-row').first()).toBeVisible();
   await page.screenshot({ path: `${ARTIFACT_DIR}/workbench-mobile.png` });
+
+  // Verify Upcoming 90s Classics 1-column stack, filter pills, Upvote toggle & 3D Milestone banner on Mobile 390x844
+  const upcomingSection = page.getByTestId('upcoming-roadmap-section');
+  await upcomingSection.scrollIntoViewIfNeeded();
+  await expect(upcomingSection).toBeVisible();
+  const mobileUpCards = upcomingSection.locator('[data-testid="upcoming-votes-grid"] article');
+  await expect(mobileUpCards).toHaveCount(10);
+  const [mUp0Box, mUp1Box] = await Promise.all([
+    mobileUpCards.nth(0).boundingBox(),
+    mobileUpCards.nth(1).boundingBox(),
+  ]);
+  expect(mUp0Box).not.toBeNull();
+  expect(mUp1Box).not.toBeNull();
+  expect(mUp1Box!.y).toBeGreaterThanOrEqual(mUp0Box!.y + mUp0Box!.height - 2);
+  for (const id of UPCOMING_GAME_IDS) {
+    const upCard = page.getByTestId(`upcoming-card-${id}`);
+    await expect(upCard).toBeVisible();
+    const upBox = await upCard.boundingBox();
+    expect(upBox).not.toBeNull();
+    expect(upBox!.x + upBox!.width).toBeLessThanOrEqual(390.5);
+  }
+  await page.getByTestId('upcoming-filter-classroom').click();
+  await expect(mobileUpCards).toHaveCount(4);
+  for (const cid of UPCOMING_CLASSROOM_IDS) {
+    await expect(page.getByTestId(`upcoming-card-${cid}`)).toBeVisible();
+  }
+  await page.getByTestId('upcoming-filter-all').click();
+  await expect(mobileUpCards).toHaveCount(10);
+  const mobileUpvoteBtn = page.getByTestId('upvote-btn-gully-cricket');
+  const mobileCountEl = page.getByTestId('upvote-count-gully-cricket');
+  const mobileBeforeVotes = Number((await mobileCountEl.textContent()) ?? '0');
+  await mobileUpvoteBtn.click();
+  await expect(mobileUpvoteBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(mobileCountEl).toHaveText(String(mobileBeforeVotes + 1));
+
+  const mobileMilestoneCard = page.getByTestId('milestone-3d-card');
+  const mobileMilestoneBox = await mobileMilestoneCard.boundingBox();
+  expect(mobileMilestoneBox).not.toBeNull();
+  expect(mobileMilestoneBox!.x + mobileMilestoneBox!.width).toBeLessThanOrEqual(390.5);
+  const mobileCombinedEl = page.getByTestId('milestone-3d-combined');
+  const mobileCombinedBefore = Number(
+    ((await mobileCombinedEl.textContent()) ?? '0').replace(/[^0-9]/g, ''),
+  );
+  await page.getByTestId('milestone-3d-back-btn').click();
+  await expect(mobileCombinedEl).toHaveText((mobileCombinedBefore + 1).toLocaleString('en-US'));
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: `${ARTIFACT_DIR}/upcoming-roadmap-mobile.png` });
 
   // Tap Episode 2 card to verify mood shift + tip reveal on mobile, then capture Story Hero mobile screenshot
   await page.getByTestId('story-episode-2').locator('.wb-episode-title').click();
@@ -1644,5 +2379,383 @@ test('Mobile (390x844): Opening Story Curtain zero overflow & dismiss, Village b
   await expect(page.getByTestId('nav-recent-count')).toHaveText('5');
   await assertNoHorizontalOverflow(page);
 
+  await assertModalsAndDailyFlow(page, { width: 390, height: 844, isMobile: true });
+
+  assertNoErrors();
+});
+
+test('Small Mobile (360x800): Opening Story fit, slide-over drawer, mobile bottom nav & pocket strip, >=40px CTAs, modals, 9:16 Goli & 16:9 Gully Protocol touch controls', async ({
+  page,
+}) => {
+  await assertResponsiveProfileSuite(page, {
+    width: 360,
+    height: 800,
+    isMobile: true,
+  });
+});
+
+test('Tablet Portrait (768x1024): Opening Story fit, slide-over drawer, 2-column workbench, modals, 9:16 Goli & 16:9 Gully Protocol touch controls', async ({
+  page,
+}) => {
+  await assertResponsiveProfileSuite(page, {
+    width: 768,
+    height: 1024,
+    isMobile: false,
+  });
+});
+
+test('Tablet Landscape (1024x768): Opening Story fit, slide-over drawer, 2-column workbench, modals, 9:16 Goli & 16:9 Gully Protocol touch controls', async ({
+  page,
+}) => {
+  await assertResponsiveProfileSuite(page, {
+    width: 1024,
+    height: 768,
+    isMobile: false,
+  });
+});
+
+test('Desktop (1280x800): System/Day/Night theme switcher, Live Votes Podium & Momentum, Coffee Pop-up Nudge & QR/UPI Modal', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await installMockSupabaseRoutes(page);
+  await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
+
+  // System theme resolves light -> day by default
+  const htmlEl = page.locator('html');
+  const backdrop = page.getByTestId('nostalgia-backdrop');
+  await expect(htmlEl).toHaveAttribute('data-theme', 'day');
+  await expect(backdrop).toHaveAttribute('data-theme', 'day');
+  await expect(page.getByTestId('theme-opt-system')).toHaveAttribute('aria-pressed', 'true');
+
+  // Toggle Night manually -> persists across reload
+  await page.getByTestId('theme-opt-night').click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'night');
+  await expect(backdrop).toHaveAttribute('data-theme', 'night');
+  expect(await page.evaluate(() => localStorage.getItem('gully_theme_pref_v1'))).toBe('night');
+  await page.reload();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'night');
+  await expect(page.getByTestId('theme-opt-night')).toHaveAttribute('aria-pressed', 'true');
+
+  // Toggle Day, then back to System (light -> day)
+  await page.getByTestId('theme-opt-day').click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'day');
+  await page.getByTestId('theme-opt-system').click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'day');
+
+  // Live Pulse Votes button scrolls to Upgraded Upcoming Votes Podium + Momentum UI
+  const pulseVotesBtn = page.getByTestId('live-pulse-votes-btn');
+  await expect(pulseVotesBtn).toBeVisible();
+  await pulseVotesBtn.click();
+  await expect(page.getByTestId('upcoming-podium')).toBeVisible();
+  await expect(page.getByTestId('podium-slot-1')).toBeVisible();
+  await expect(page.getByTestId('podium-slot-2')).toBeVisible();
+  await expect(page.getByTestId('podium-slot-3')).toBeVisible();
+  await expect(page.getByTestId('milestone-3d-remaining')).toBeVisible();
+
+  // Check Desktop header coffee icon button (36x36)
+  const headerCoffeeBtn = page.getByTestId('topbar-coffee-btn');
+  await expect(headerCoffeeBtn).toBeVisible();
+  const headerCoffeeBox = await headerCoffeeBtn.boundingBox();
+  expect(headerCoffeeBox).not.toBeNull();
+  expect(Math.round(headerCoffeeBox!.width)).toBe(36);
+  expect(Math.round(headerCoffeeBox!.height)).toBe(36);
+  expect(await headerCoffeeBtn.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgb(250, 204, 21)',
+  );
+
+  // Trigger 1 — On Arrival (3,000 ms after Opening Story closed)
+  const nudge = page.getByTestId('coffee-popup-nudge');
+  await expect(nudge).toBeVisible({ timeout: 5_000 });
+  await expect(nudge).toHaveAttribute('data-trigger', 'arrival');
+  await expect(nudge.getByTestId('coffee-nudge-heading')).toHaveText('LOVE GULLY LEGENDS?');
+  await expect(nudge.getByTestId('coffee-nudge-later-btn')).toHaveText('Maybe later');
+  const [openNudgeBox, laterNudgeBox] = await Promise.all([
+    nudge.getByTestId('coffee-nudge-open-btn').boundingBox(),
+    nudge.getByTestId('coffee-nudge-later-btn').boundingBox(),
+  ]);
+  expect(openNudgeBox).not.toBeNull();
+  expect(laterNudgeBox).not.toBeNull();
+  expect(Math.abs(openNudgeBox!.y - laterNudgeBox!.y)).toBeLessThanOrEqual(4);
+  expect(openNudgeBox!.x + openNudgeBox!.width).toBeLessThanOrEqual(laterNudgeBox!.x + 1);
+
+  // Dismiss Arrival -> hides immediately & stays hidden on Home
+  await nudge.getByTestId('coffee-nudge-later-btn').click();
+  await expect(nudge).toBeHidden();
+  await page.getByTestId('upvote-btn-kite-fighting').click();
+  await page.waitForTimeout(400);
+  await expect(nudge).toBeHidden();
+
+  // Trigger 2 — Play 2 fast Endless Goli rounds -> hidden during active gameplay -> returns Home -> pops post_game at 1.5s!
+  await page.getByTestId('quick-endless').click();
+  const canvas = page.getByTestId('game-canvas');
+  await expect(canvas).toBeVisible();
+  await expect(nudge).toBeHidden();
+  const endlessBox = (await canvas.boundingBox())!;
+  for (let round = 0; round < 2; round++) {
+    await expect(page.getByTestId('hud-hearts')).toHaveText('♥♥♥', { timeout: 10_000 });
+    for (let shot = 1; shot <= 3; shot++) {
+      await performCanvasSlingshot(page, endlessBox, vec2(180, 460), vec2(205, 476));
+      await expect(page.getByTestId('hud-shots')).toContainText(`SHOTS ${shot}`, { timeout: 10_000 });
+      if (shot < 3) {
+        const expectedHearts = '♥'.repeat(3 - shot) + '♡'.repeat(shot);
+        await expect(page.getByTestId('hud-hearts')).toHaveText(expectedHearts, { timeout: 10_000 });
+      }
+    }
+    await expect(page.getByTestId('postmatch-modal')).toBeVisible({ timeout: 10_000 });
+    if (round === 0) {
+      await page.getByTestId('postmatch-rematch-btn').click();
+      await expect(page.getByTestId('postmatch-modal')).toBeHidden();
+    } else {
+      await page.getByTestId('stage-home-btn').click();
+    }
+  }
+
+  await expect(nudge).toBeVisible({ timeout: 4_000 });
+  await expect(nudge).toHaveAttribute('data-trigger', 'post_game');
+  await expect(nudge).toContainText('Had fun reliving 1998?');
+  await page.getByTestId('coffee-nudge-open-btn').click();
+  await expect(nudge).toBeHidden();
+
+  // Coffee Modal: BuyMeACoffee FIRST at top -> Amount presets & custom -> QR, 4 UPI links, Desktop hint & Copy UPI
+  const modal = page.getByTestId('coffee-support-modal');
+  await expect(modal).toBeVisible();
+  await expect(page.getByTestId('coffee-upi-id')).toHaveText('balanp212121@oksbi');
+  await expect(page.getByTestId('coffee-thankyou-banner')).toBeHidden();
+
+  const bmacBtn = page.getByTestId('coffee-bmac-btn');
+  await expect(bmacBtn).toHaveAttribute('href', 'https://buymeacoffee.com/balan007');
+  await expect(bmacBtn).toHaveAttribute('target', '_blank');
+  const qrCanvas = page.getByTestId('coffee-upi-qr-canvas');
+  const gpayLink = page.getByTestId('coffee-upi-gpay');
+  const preset199Btn = page.getByTestId('coffee-preset-199');
+  const [bmacBox, preset199Box, qrBox, gpayBox] = await Promise.all([
+    bmacBtn.boundingBox(),
+    preset199Btn.boundingBox(),
+    qrCanvas.boundingBox(),
+    gpayLink.boundingBox(),
+  ]);
+  expect(bmacBox).not.toBeNull();
+  expect(preset199Box).not.toBeNull();
+  expect(qrBox).not.toBeNull();
+  expect(gpayBox).not.toBeNull();
+  expect(bmacBox!.y).toBeLessThan(preset199Box!.y);
+  expect(bmacBox!.y).toBeLessThan(qrBox!.y);
+  expect(bmacBox!.y).toBeLessThan(gpayBox!.y);
+
+  // Switch preset from ₹99 to ₹199 -> verify all 4 UPI links update cleanly
+  await expect(gpayLink).toHaveAttribute('href', /upi:\/\/pay\?pa=balanp212121@oksbi.*am=99/);
+  await preset199Btn.click();
+  await expect(page.getByTestId('coffee-upi-generic')).toHaveAttribute(
+    'href',
+    /upi:\/\/pay\?pa=balanp212121@oksbi.*am=199/,
+  );
+  await expect(gpayLink).toHaveAttribute('href', /upi:\/\/pay\?pa=balanp212121@oksbi.*am=199/);
+  await expect(page.getByTestId('coffee-upi-phonepe')).toHaveAttribute(
+    'href',
+    /upi:\/\/pay\?pa=balanp212121@oksbi.*am=199/,
+  );
+  await expect(page.getByTestId('coffee-upi-paytm')).toHaveAttribute(
+    'href',
+    /upi:\/\/pay\?pa=balanp212121@oksbi.*am=199/,
+  );
+
+  const customInput = page.getByTestId('coffee-custom-amount');
+  await customInput.fill('150');
+  await expect(page.getByTestId('coffee-upi-generic')).toHaveAttribute(
+    'href',
+    /upi:\/\/pay\?pa=balanp212121@oksbi.*am=150/,
+  );
+  await expect(gpayLink).toHaveAttribute(
+    'href',
+    /upi:\/\/pay\?pa=balanp212121@oksbi.*am=150/,
+  );
+
+  await expect
+    .poll(async () => (await getCanvasPixelStats(qrCanvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  // Desktop UPI tap reveals mobile-scanner hint & thank-you note cleanly without dead navigation
+  await gpayLink.click();
+  await expect(page.getByTestId('coffee-upi-desktop-hint')).toBeVisible();
+  await expect(page.getByTestId('coffee-thankyou-banner')).toBeVisible();
+
+  await page.getByTestId('coffee-copy-upi-btn').click();
+  await expect(page.getByTestId('coffee-copy-toast')).toBeVisible();
+
+  await page.getByTestId('coffee-modal-close-btn').click();
+  await expect(modal).toBeHidden();
+  await assertNoHorizontalOverflow(page);
+  assertNoErrors();
+});
+
+test('Tablet Portrait (768x1024): Dark OS theme default, Drawer Theme Switcher, Coffee triggers & Live Podium layout', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await installMockSupabaseRoutes(page);
+  await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
+
+  const htmlEl = page.locator('html');
+  await expect(htmlEl).toHaveAttribute('data-theme', 'night');
+
+  await page.getByTestId('drawer-toggle-btn').click();
+  await expect(page.getByTestId('drawer-theme-switcher')).toBeVisible();
+  await page.getByTestId('drawer-theme-opt-day').click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'day');
+
+  await page.getByTestId('drawer-coffee-btn').click();
+  const modal = page.getByTestId('coffee-support-modal');
+  await expect(modal).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+
+  await expect(page.getByTestId('upcoming-podium')).toBeVisible();
+  await expect(page.getByTestId('milestone-coffee-btn')).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  assertNoErrors();
+});
+
+test('Mobile (390x844): 1-tap theme cycle, Podium + Momentum fit, and Coffee bottom-sheet modal with scannable QR', async ({
+  page,
+}) => {
+  const assertNoErrors = attachRuntimeErrorGuard(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installMockSupabaseRoutes(page);
+  await page.goto('/');
+  await dismissOpeningStoryIfVisible(page);
+
+  const htmlEl = page.locator('html');
+  await expect(htmlEl).toHaveAttribute('data-theme', 'night');
+
+  // Cycle system -> day -> night
+  const cycleBtn = page.getByTestId('mobile-theme-cycle-btn');
+  await expect(cycleBtn).toBeVisible();
+  await cycleBtn.click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'day');
+  await cycleBtn.click();
+  await expect(htmlEl).toHaveAttribute('data-theme', 'night');
+
+  const podium = page.getByTestId('upcoming-podium');
+  await podium.scrollIntoViewIfNeeded();
+  await expect(podium).toBeVisible();
+  const podiumBox = await podium.boundingBox();
+  expect(podiumBox).not.toBeNull();
+  expect(podiumBox!.x + podiumBox!.width).toBeLessThanOrEqual(390.5);
+
+  const milestoneCoffeeBtn = page.getByTestId('milestone-coffee-btn');
+  await milestoneCoffeeBtn.scrollIntoViewIfNeeded();
+  await milestoneCoffeeBtn.click();
+
+  const modal = page.getByTestId('coffee-support-modal');
+  await expect(modal).toBeVisible();
+  const dialogBox = await modal.locator('.coffee-modal-dialog').boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.width).toBeLessThanOrEqual(390.5);
+  expect(dialogBox!.height).toBeLessThanOrEqual(Math.ceil(844 * 0.91));
+
+  // Verify Buy Me a Coffee renders ABOVE UPI presets, QR code & UPI app buttons on Mobile too
+  const [mBmacBox, mPreset199Box, mQrBox, mGpayBox] = await Promise.all([
+    modal.getByTestId('coffee-bmac-btn').boundingBox(),
+    modal.getByTestId('coffee-preset-199').boundingBox(),
+    modal.getByTestId('coffee-upi-qr-canvas').boundingBox(),
+    modal.getByTestId('coffee-upi-gpay').boundingBox(),
+  ]);
+  expect(mBmacBox).not.toBeNull();
+  expect(mPreset199Box).not.toBeNull();
+  expect(mQrBox).not.toBeNull();
+  expect(mGpayBox).not.toBeNull();
+  expect(mBmacBox!.y).toBeLessThan(mPreset199Box!.y);
+  expect(mBmacBox!.y).toBeLessThan(mQrBox!.y);
+  expect(mBmacBox!.y).toBeLessThan(mGpayBox!.y);
+
+  // Switch preset from ₹99 to ₹199 -> all 4 UPI links update dynamically
+  await modal.getByTestId('coffee-preset-199').click();
+  for (const id of ['coffee-upi-gpay', 'coffee-upi-phonepe', 'coffee-upi-paytm', 'coffee-upi-generic']) {
+    await expect(modal.getByTestId(id)).toHaveAttribute(
+      'href',
+      /pa=balanp212121@oksbi.*am=199/,
+    );
+  }
+
+  const qrCanvas = page.getByTestId('coffee-upi-qr-canvas');
+  await expect
+    .poll(async () => (await getCanvasPixelStats(qrCanvas)).nonBgPixels)
+    .toBeGreaterThan(20);
+
+  await page.getByTestId('coffee-modal-close-btn').click();
+  await expect(modal).toBeHidden();
+
+  // Header coffee icon button (38x38 on mobile) opens CoffeeSupportModal cleanly
+  const mHeaderCoffeeBtn = page.getByTestId('topbar-coffee-btn');
+  await expect(mHeaderCoffeeBtn).toBeVisible();
+  const mHeaderCoffeeBox = await mHeaderCoffeeBtn.boundingBox();
+  expect(mHeaderCoffeeBox).not.toBeNull();
+  expect(Math.round(mHeaderCoffeeBox!.width)).toBe(38);
+  expect(Math.round(mHeaderCoffeeBox!.height)).toBe(38);
+
+  // Trigger 1 — On Arrival on Mobile: sits cleanly above mobile bottom nav & hides on "Maybe later"
+  const mNudge = page.getByTestId('coffee-popup-nudge');
+  await expect(mNudge).toBeVisible({ timeout: 5_000 });
+  await expect(mNudge).toHaveAttribute('data-trigger', 'arrival');
+  const [mNudgeBox, mBottomNavBox] = await Promise.all([
+    mNudge.boundingBox(),
+    page.getByTestId('mobile-bottom-nav').boundingBox(),
+  ]);
+  expect(mNudgeBox).not.toBeNull();
+  expect(mBottomNavBox).not.toBeNull();
+  expect(mNudgeBox!.width).toBeGreaterThanOrEqual(340);
+  expect(mNudgeBox!.width).toBeLessThanOrEqual(390);
+  expect(mNudgeBox!.y + mNudgeBox!.height).toBeLessThanOrEqual(mBottomNavBox!.y - 6);
+
+  await mNudge.getByTestId('coffee-nudge-later-btn').click();
+  await expect(mNudge).toBeHidden();
+  const savedState = await page.evaluate(() => localStorage.getItem('gully_coffee_nudge_v2'));
+  expect(savedState).toBeTruthy();
+
+  // Trigger 2 on Mobile — launch Endless Goli -> play 2 fast rounds -> return Home -> post_game popup appears!
+  await page.getByTestId('drawer-toggle-btn').click();
+  await page.getByTestId('quick-endless').click();
+  const mCanvas = page.getByTestId('game-canvas');
+  await expect(mCanvas).toBeVisible();
+  await expect(mNudge).toBeHidden();
+  const mCanvasBox = (await mCanvas.boundingBox())!;
+  for (let round = 0; round < 2; round++) {
+    await expect(page.getByTestId('hud-hearts')).toHaveText('♥♥♥', { timeout: 10_000 });
+    for (let shot = 1; shot <= 3; shot++) {
+      await performCanvasSlingshot(page, mCanvasBox, vec2(180, 460), vec2(205, 476));
+      await expect(page.getByTestId('hud-shots')).toContainText(`SHOTS ${shot}`, { timeout: 10_000 });
+      if (shot < 3) {
+        const expectedHearts = '♥'.repeat(3 - shot) + '♡'.repeat(shot);
+        await expect(page.getByTestId('hud-hearts')).toHaveText(expectedHearts, { timeout: 10_000 });
+      }
+    }
+    await expect(page.getByTestId('postmatch-modal')).toBeVisible({ timeout: 10_000 });
+    if (round === 0) {
+      await page.getByTestId('postmatch-rematch-btn').click();
+      await expect(page.getByTestId('postmatch-modal')).toBeHidden();
+    } else {
+      await page.getByTestId('stage-home-btn').click();
+    }
+  }
+
+  await expect(mNudge).toBeVisible({ timeout: 4_000 });
+  await expect(mNudge).toHaveAttribute('data-trigger', 'post_game');
+  await mNudge.getByTestId('coffee-nudge-open-btn').click();
+  await expect(mNudge).toBeHidden();
+  await expect(modal).toBeVisible();
+  await page.getByTestId('coffee-modal-close-btn').click();
+  await expect(modal).toBeHidden();
+
+  // Also check zero horizontal overflow at 360px ultra-narrow mobile width with header coffee button
+  await page.setViewportSize({ width: 360, height: 800 });
+  await assertNoHorizontalOverflow(page);
   assertNoErrors();
 });

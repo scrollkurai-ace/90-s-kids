@@ -780,6 +780,36 @@ export class AudioEngine implements IAudioEngine {
     });
   }
 
+  public playComboChime(combo = 1): void {
+    if (this.muted) return;
+    const ctx = this.getActiveContext();
+    if (!ctx || !this.masterGain) return;
+
+    const pentatonic = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
+    const idx = clamp(Math.floor(combo) - 1, 0, pentatonic.length - 1);
+    const rootFreq = pentatonic[idx];
+    const now = ctx.currentTime;
+
+    this.scheduleTone(ctx, {
+      type: 'triangle',
+      freqStart: rootFreq,
+      freqEnd: rootFreq * 1.01,
+      gain: 0.14,
+      startTime: now,
+      duration: 0.14,
+      attack: 0.002,
+    });
+    this.scheduleTone(ctx, {
+      type: 'sine',
+      freqStart: rootFreq * 1.5,
+      freqEnd: rootFreq * 1.52,
+      gain: 0.09,
+      startTime: now + 0.032,
+      duration: 0.16,
+      attack: 0.003,
+    });
+  }
+
   public playStoneShatter(): void {
     if (this.muted) return;
     const ctx = this.getActiveContext();

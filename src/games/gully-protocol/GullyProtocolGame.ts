@@ -638,12 +638,19 @@ export class GullyProtocolGame implements MountedGameSession {
   private syncResponsiveLayout(): void {
     if (this.destroyed) return;
     let isPortrait = false;
+    const hasWindowDims =
+      typeof window !== 'undefined' &&
+      window.innerWidth > 0 &&
+      window.innerHeight > 0;
+    const viewportPortrait = hasWindowDims
+      ? window.innerWidth < window.innerHeight
+      : false;
     const rect = this.root.getBoundingClientRect?.();
     if (rect && rect.width > 0 && rect.height > 0) {
-      isPortrait = rect.width < rect.height || rect.width <= 540;
-    } else if (typeof window !== 'undefined' && window.innerWidth > 0) {
       isPortrait =
-        window.innerWidth < window.innerHeight || window.innerWidth <= 540;
+        rect.width < rect.height || (viewportPortrait && rect.width <= 640);
+    } else if (hasWindowDims) {
+      isPortrait = viewportPortrait || window.innerWidth <= 540;
     }
     this.overlay.updateLayoutMode(isPortrait);
   }

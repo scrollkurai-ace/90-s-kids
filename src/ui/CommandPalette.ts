@@ -1,5 +1,6 @@
 import type { IAudioEngine } from '../engine/types';
 import { escapeHtml } from './ComicDialogue';
+import { ensureModalSheetStyles, syncBodyScrollLock } from './MarbleLockerModal';
 
 export interface CommandPaletteAction {
   id: string;
@@ -62,6 +63,7 @@ export class CommandPalette {
       return;
     }
 
+    ensureModalSheetStyles();
     this.previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.allActions = this.getActions();
@@ -71,6 +73,7 @@ export class CommandPalette {
     const backdrop = document.createElement('div');
     backdrop.className = 'cmd-palette-backdrop';
     backdrop.setAttribute('data-testid', 'command-palette');
+    backdrop.setAttribute('data-scroll-lock', 'true');
 
     backdrop.innerHTML = `
       <div class="cmd-palette-dialog" role="dialog" aria-modal="true" aria-label="Command Palette">
@@ -90,6 +93,12 @@ export class CommandPalette {
             aria-autocomplete="list"
           />
           <kbd class="keycap-badge">Esc</kbd>
+          <button
+            type="button"
+            class="cmd-palette-close-btn"
+            data-testid="palette-close-btn"
+            aria-label="Close Search"
+          >✕</button>
         </div>
         <div class="cmd-palette-meta-bar">
           <span class="cmd-palette-meta-label">QUICK LAUNCH · 1998 STORY &amp; CLASSICS</span>
@@ -112,6 +121,12 @@ export class CommandPalette {
     });
 
     this.backdrop = backdrop;
+    backdrop
+      .querySelector<HTMLButtonElement>('[data-testid="palette-close-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.close();
+      });
     this.inputEl = backdrop.querySelector<HTMLInputElement>(
       '[data-testid="palette-search-input"]',
     );
@@ -180,6 +195,7 @@ export class CommandPalette {
     window.addEventListener('keydown', this.keyListener, true);
 
     this.root.appendChild(backdrop);
+    syncBodyScrollLock();
     this.renderList();
     this.inputEl?.focus();
   }
@@ -201,6 +217,7 @@ export class CommandPalette {
       this.backdrop.remove();
       this.backdrop = null;
     }
+    syncBodyScrollLock();
     this.inputEl = null;
     this.listEl = null;
     this.countEl = null;

@@ -17,15 +17,45 @@ const TACTILE_OVERLAY_CSS = `
     inset 0 1px 0 rgba(250, 204, 21, 0.25);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.goli-hud .pixel-btn--sm {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .goli-hud .hud-score-box {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.goli-hud .hud-score-you,
+.goli-hud .hud-score-rival {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goli-hud .hud-hearts {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .goli-hud .hud-daily-title {
   color: #facc15;
+}
+
+.goli-hud .hud-substrip {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: nowrap;
 }
 
 .goli-hud .hud-pill {
@@ -34,6 +64,11 @@ const TACTILE_OVERLAY_CSS = `
   border-radius: 6px;
   color: #fafafa;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
   box-shadow:
     0 2px 6px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 rgba(250, 204, 21, 0.16);
@@ -236,6 +271,117 @@ const TACTILE_OVERLAY_CSS = `
   border: 1.5px solid #facc15;
   border-radius: 6px;
   color: #facc15;
+}
+
+@media (max-width: 767px) {
+  .goli-hud-top {
+    padding: 4px 5px 0;
+    gap: 3px;
+  }
+
+  .goli-hud-bar {
+    padding: 3px 5px;
+    gap: 4px;
+  }
+
+  .goli-hud .pixel-btn--sm {
+    padding: 4px 7px;
+    font-size: 9.5px;
+    min-height: 28px;
+  }
+
+  .goli-hud .hud-score-box {
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  .goli-hud .hud-pill {
+    font-size: 8.5px;
+    padding: 2px 6px;
+  }
+
+  .arcade-modal-backdrop {
+    align-items: flex-end;
+    padding: 8px max(8px, env(safe-area-inset-right, 0px))
+      max(12px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  }
+
+  .arcade-modal {
+    width: 100%;
+    max-width: 420px;
+    max-height: min(90dvh, 94%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 12px 12px 10px 10px;
+  }
+
+  .arcade-modal .pixel-btn:not(.pixel-btn--sm) {
+    min-height: 44px;
+  }
+
+  .arcade-modal .pixel-btn--sm {
+    min-height: 34px;
+  }
+}
+
+@media (max-width: 420px) {
+  .goli-hud-top {
+    padding: 4px 4px 0;
+    gap: 3px;
+  }
+
+  .goli-hud-bar {
+    padding: 3px 4px;
+    gap: 3px;
+  }
+
+  .goli-hud .pixel-btn--sm {
+    padding: 4px 6px;
+    font-size: 9px;
+    letter-spacing: 0.03em;
+  }
+
+  .goli-hud .hud-score-box {
+    font-size: 9.5px;
+    gap: 3px;
+  }
+
+  .goli-hud .hud-hearts {
+    font-size: 10.5px;
+    letter-spacing: 1px;
+  }
+
+  .goli-hud .hud-substrip {
+    gap: 3px;
+    padding: 0;
+  }
+
+  .goli-hud .hud-pill {
+    font-size: 8px;
+    padding: 2px 5px;
+    letter-spacing: 0.03em;
+  }
+
+  .goli-hud .hud-pill--sudden-death {
+    font-size: 8.5px;
+    padding: 2px 6px;
+  }
+
+  .arcade-modal .modal-header {
+    padding: 8px 10px;
+  }
+
+  .arcade-modal .modal-body {
+    padding: 9px;
+    gap: 8px;
+  }
+
+  .arcade-modal .postmatch-stats-grid {
+    gap: 4px;
+  }
 }
 `;
 

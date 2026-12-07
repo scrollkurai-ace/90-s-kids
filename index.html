@@ -2,11 +2,33 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#121214" />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('gully_theme_pref_v1');
+          if (pref !== 'day' && pref !== 'night' && pref !== 'system') {
+            pref = 'system';
+          }
+          var effective = pref;
+          if (pref === 'system') {
+            var isLight =
+              typeof window !== 'undefined' &&
+              typeof window.matchMedia === 'function' &&
+              window.matchMedia('(prefers-color-scheme: light)').matches;
+            effective = isLight ? 'day' : 'night';
+          }
+          document.documentElement.setAttribute('data-theme', effective);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', effective === 'day' ? '#f6ead8' : '#121214');
+          }
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'night');
+        }
+      })();
+    </script>
     <meta
       name="description"
       content="1998, 5:30 PM: Life Before Wi-Fi. Play GULLY PROTOCOL: 1998 (3-stage 16-bit side-scroller) plus 90s street classics Goli (Marbles), Seven Stones (Lagori), Gilli Danda, and Bambaram right in your browser. Zero login."

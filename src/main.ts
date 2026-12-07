@@ -4,6 +4,7 @@ import { createAudioEngine } from './engine/audio';
 import { JuiceManager } from './engine/juice';
 import { livePulse } from './engine/livePulse';
 import { storage } from './engine/storage';
+import { themeManager } from './engine/theme';
 import type { StreetGameId } from './engine/types';
 import type { MountedGameSession } from './games/gameRegistry';
 import { getDailyPuzzle, getLocalDateKey } from './games/goli/dailyChallenge';
@@ -18,8 +19,78 @@ import { HomeWorkbench, type LaunchSource } from './hub/HomeWorkbench';
 import { createNostalgiaBackdrop } from './hub/NostalgiaBackdrop';
 import { OpeningStoryModal } from './hub/OpeningStoryModal';
 import { escapeHtml } from './ui/ComicDialogue';
+import { CoffeePopupNudge } from './ui/CoffeePopupNudge';
+import { CoffeeSupportModal, type CoffeeModalSource } from './ui/CoffeeSupportModal';
 import { CommandPalette, type CommandPaletteAction } from './ui/CommandPalette';
 import { MarbleLockerModal } from './ui/MarbleLockerModal';
+
+const PLAY_STAGE_ERGONOMICS_STYLE_ID = 'gully-play-stage-ergonomics-styles';
+
+const PLAY_STAGE_ERGONOMICS_CSS = `
+.play-stage-topbar button,
+.play-stage-btn {
+  min-height: 36px;
+  box-sizing: border-box;
+  touch-action: manipulation;
+}
+
+.play-stage-topbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.play-stage-topbar-right {
+  flex: 0 0 auto;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .play-stage-topbar .keycap-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 440px) {
+  .play-stage-topbar {
+    gap: 6px;
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
+  }
+
+  .play-stage-topbar-left,
+  .play-stage-topbar-right {
+    gap: 6px;
+  }
+
+  .play-stage-topbar button,
+  .play-stage-btn {
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .play-stage-topbar .keycap-badge,
+  .play-stage-topbar .wb-mute-text {
+    display: none;
+  }
+
+  .play-stage-title {
+    font-size: 12px;
+  }
+}
+`;
+
+function ensurePlayStageErgonomicsStyles(): void {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return;
+  }
+  if (document.getElementById(PLAY_STAGE_ERGONOMICS_STYLE_ID)) {
+    return;
+  }
+  const styleEl = document.createElement('style');
+  styleEl.id = PLAY_STAGE_ERGONOMICS_STYLE_ID;
+  styleEl.textContent = PLAY_STAGE_ERGONOMICS_CSS;
+  document.head?.appendChild(styleEl);
+}
 
 const SHORTCUT_GAME_MAP: Record<string, StreetGameId> = {
   '0': 'gully-protocol',
@@ -87,6 +158,8 @@ function boot(): void {
     analytics.registerForwarder(createPostHogForwarder(posthogKey, posthogHost));
   }
 
+  themeManager.init();
+
   const initialSave = storage.load();
   const audio = createAudioEngine(initialSave.muted);
   const juice = new JuiceManager();
@@ -100,6 +173,10 @@ function boot(): void {
   window.addEventListener('keydown', unlockOnce, { once: true, capture: true });
 
   const lockerModal = new MarbleLockerModal(appRoot, storage, audio);
+  let coffeeNudge: CoffeePopupNudge;
+  const coffeeModal = new CoffeeSupportModal(appRoot, audio, {
+    onSupportAction: () => coffeeNudge.markSupportedOrOpened(),
+  });
   const backdrop = createNostalgiaBackdrop(document.body);
   let lockerOpen = false;
   let activeHome: HomeWorkbench | null = null;
@@ -108,6 +185,7 @@ function boot(): void {
   let gameStage: HTMLDivElement | null = null;
   let stageMuteBtn: HTMLButtonElement | null = null;
   let openingStoryModal: OpeningStoryModal;
+  let isReturningFromGame = false;
 
   const closeOpeningStory = (): void => {
     if (openingStoryModal.isOpen()) {
@@ -166,6 +244,8 @@ function boot(): void {
 
   const openLocker = (): void => {
     lockerOpen = true;
+    coffeeNudge.clearPendingTimer();
+    coffeeNudge.hide();
     lockerModal.open(
       () => {
         activeHome?.refresh();
@@ -173,6 +253,9 @@ function boot(): void {
       () => {
         lockerOpen = false;
         activeHome?.refresh();
+        if (activeSession === null) {
+          coffeeNudge.notifyHomeLanded();
+        }
       },
     );
   };
@@ -197,11 +280,13 @@ function boot(): void {
     }
     stageMuteBtn = null;
     juice.reset();
+    document.body.classList.remove('wb-scroll-locked');
   };
 
   const showHome = (): void => {
     unmountGame();
     closeLocker(false);
+    document.body.classList.remove('wb-scroll-locked');
     backdrop.resume();
     audio.setEveningAmbiencePaused?.(false);
     if (!activeHome) {
@@ -219,9 +304,17 @@ function boot(): void {
           lampIntensity: mood.lampIntensity,
         }),
         onOpenCommandPalette: () => commandPalette.open(),
+        onOpenCoffeeSupport: (source: CoffeeModalSource) => openCoffeeModal(source),
       });
     } else {
       activeHome.refresh();
+    }
+
+    if (isReturningFromGame) {
+      isReturningFromGame = false;
+      coffeeNudge.notifyReturnedHomeFromGame();
+    } else if (!isAnyModalOpen()) {
+      coffeeNudge.notifyHomeLanded();
     }
   };
 
@@ -248,11 +341,16 @@ function boot(): void {
 
     closeOpeningStory();
     closeLocker(false);
+    isReturningFromGame = true;
+    coffeeNudge.notifyGameLaunched();
+    coffeeModal.close();
     if (activeHome) {
       activeHome.destroy();
       activeHome = null;
     }
     unmountGame();
+    ensurePlayStageErgonomicsStyles();
+    document.body.classList.add('wb-scroll-locked');
     backdrop.pause();
     audio.setEveningAmbiencePaused?.(true);
 
@@ -345,23 +443,29 @@ function boot(): void {
     screen.appendChild(stage);
     gameStage = stage;
 
-    activeSession = gameModule.mount({
-      container: stage,
-      audio,
-      storage,
-      juice,
-      analytics,
-      mode,
-      rivalId,
-      startStage: options?.startStage,
-      onExitToMap: showHome,
-      onExitToHub: showHome,
-      onOpenLocker: openLocker,
-      onStartEndless: () => launchGame('goli', 'card', { mode: 'endless' }),
-      onRoundComplete: (completedGameId) => {
-        void livePulse.recordRoundComplete(completedGameId);
-      },
-    });
+    try {
+      activeSession = gameModule.mount({
+        container: stage,
+        audio,
+        storage,
+        juice,
+        analytics,
+        mode,
+        rivalId,
+        startStage: options?.startStage,
+        onExitToMap: showHome,
+        onExitToHub: showHome,
+        onOpenLocker: openLocker,
+        onStartEndless: () => launchGame('goli', 'card', { mode: 'endless' }),
+        onRoundComplete: (completedGameId) => {
+          void livePulse.recordRoundComplete(completedGameId);
+          coffeeNudge.notifyRoundCompleted();
+        },
+      });
+    } catch (err) {
+      unmountGame();
+      throw err;
+    }
 
     const canvas = stage.querySelector('canvas');
     if (canvas && !canvas.getAttribute('data-testid')) {
@@ -636,12 +740,67 @@ function boot(): void {
 
   const commandPalette = new CommandPalette(appRoot, audio, buildPaletteActions);
 
+  const isCoffeeModalOpen = (): boolean =>
+    coffeeModal.isOpen() || appRoot.querySelector('[data-testid="coffee-support-modal"]') !== null;
+
+  const isAnyModalOpen = (): boolean =>
+    commandPalette.isOpen() ||
+    isLockerOpen() ||
+    openingStoryModal.isOpen() ||
+    isCoffeeModalOpen() ||
+    document.querySelector('[data-testid="daily-share-modal"], [data-testid="postmatch-modal"]') !==
+      null;
+
+  const openCoffeeModal = (source: CoffeeModalSource): void => {
+    coffeeNudge.clearPendingTimer();
+    coffeeNudge.hide();
+    coffeeModal.open(source, () => {
+      activeHome?.refresh();
+      if (activeSession === null) {
+        coffeeNudge.notifyHomeLanded();
+      }
+    });
+  };
+
+  coffeeNudge = new CoffeePopupNudge(appRoot, audio, {
+    onOpenSupport: () => openCoffeeModal('nudge'),
+    isGameplayActive: () => activeSession !== null,
+    isModalOpen: isAnyModalOpen,
+  });
+
+  let prevModalOpenState = isAnyModalOpen();
+  const modalObserver =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver((mutations) => {
+          const relevant = mutations.some((m) =>
+            [...m.addedNodes, ...m.removedNodes].some(
+              (n) =>
+                !(n instanceof HTMLElement) ||
+                n.getAttribute('data-testid') !== 'coffee-popup-nudge',
+            ),
+          );
+          if (!relevant) return;
+          const nowModalOpen = isAnyModalOpen();
+          if (!prevModalOpenState && nowModalOpen) {
+            coffeeNudge.clearPendingTimer();
+            coffeeNudge.hide();
+          } else if (prevModalOpenState && !nowModalOpen && activeSession === null && activeHome !== null) {
+            coffeeNudge.notifyHomeLanded();
+          }
+          prevModalOpenState = nowModalOpen;
+        })
+      : null;
+  modalObserver?.observe(appRoot, { childList: true, subtree: true });
+
   const handleGlobalKeyDown = (e: KeyboardEvent): void => {
     const key = e.key;
     const lowerKey = key.toLowerCase();
     const isCmdOrCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && lowerKey === 'k';
 
     if (isCmdOrCtrlK) {
+      if (isCoffeeModalOpen()) {
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       commandPalette.toggle();
@@ -649,6 +808,15 @@ function boot(): void {
     }
 
     if (key === 'Escape') {
+      if (isCoffeeModalOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        audio.playUiTap();
+        coffeeModal.close();
+        activeHome?.refresh();
+        return;
+      }
       if (commandPalette.isOpen()) {
         e.preventDefault();
         e.stopPropagation();
@@ -692,7 +860,13 @@ function boot(): void {
     }
 
     const onHome = activeHome !== null && activeSession === null;
-    if (!onHome || commandPalette.isOpen() || isLockerOpen() || openingStoryModal.isOpen()) {
+    if (
+      !onHome ||
+      commandPalette.isOpen() ||
+      isLockerOpen() ||
+      openingStoryModal.isOpen() ||
+      isCoffeeModalOpen()
+    ) {
       return;
     }
 
@@ -723,9 +897,12 @@ function boot(): void {
   window.addEventListener('keydown', handleGlobalKeyDown, true);
 
   const stopPulseOnUnload = (): void => {
+    modalObserver?.disconnect();
     livePulse.stopHeartbeat();
     audio.stopProtocolTheme?.();
     audio.stopEveningAmbience?.();
+    coffeeNudge.destroy();
+    coffeeModal.destroy();
     openingStoryModal.destroy();
     backdrop.destroy();
   };
@@ -733,12 +910,13 @@ function boot(): void {
   window.addEventListener('pagehide', stopPulseOnUnload);
 
   // Default Home Landing: boot into HomeWorkbench and launch 3-beat Opening Story Curtain on first visit
+  if (!storage.load().introStorySeen) {
+    openingStoryModal.open(0);
+    prevModalOpenState = isAnyModalOpen();
+  }
   showHome();
   void livePulse.pingVisit();
   livePulse.startHeartbeat();
-  if (!storage.load().introStorySeen) {
-    openingStoryModal.open(0);
-  }
 }
 
 boot();

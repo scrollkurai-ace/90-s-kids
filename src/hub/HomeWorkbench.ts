@@ -5,18 +5,22 @@ import {
   type LeaderboardEntry,
 } from '../engine/leaderboard';
 import { livePulse } from '../engine/livePulse';
+import { themeManager, type ThemeState } from '../engine/theme';
+import { upcomingVotes, type UpcomingVotesSnapshot } from '../engine/upcomingVotes';
 import type {
   IAudioEngine,
   IStorageService,
   LivePulseStats,
   SaveData,
   StreetGameId,
+  ThemePreference,
 } from '../engine/types';
 import { getDailyPuzzle, getLocalDateKey } from '../games/goli/dailyChallenge';
 import { RIVALS } from '../games/goli/rivals';
 import { getStrikerById } from '../games/goli/strikers';
 import { escapeHtml, renderRivalAvatarSvg } from '../ui/ComicDialogue';
-import { renderMarbleBadgeSvg } from '../ui/MarbleLockerModal';
+import { renderMarbleBadgeSvg, syncBodyScrollLock } from '../ui/MarbleLockerModal';
+import { renderCoffeeCupSvg } from '../ui/CoffeeSupportModal';
 import {
   computeGamesTriedCount,
   formatGamePersonalBest,
@@ -49,6 +53,7 @@ import {
   renderVillageSceneFallbackSvg,
   VILLAGE_ARTWORK_PATHS,
 } from './villageArtwork';
+import { UpcomingRoadmap } from './UpcomingRoadmap';
 
 export type LaunchSource = 'card' | 'command_palette' | 'shortcut' | 'recent' | 'story';
 
@@ -64,6 +69,7 @@ export interface HomeWorkbenchCallbacks {
   onReplayIntro?: () => void;
   onStoryMoodChange?: (mood: StoryMoodSpec) => void;
   onOpenCommandPalette: () => void;
+  onOpenCoffeeSupport?: (source: 'utility' | 'drawer' | 'milestone' | 'header') => void;
 }
 
 type PrimaryNavId = 'home' | 'recent' | 'favorites';
@@ -97,13 +103,34 @@ export class HomeWorkbench {
   private activeMoodId = '6:15';
   private shareTemplateIdx = 0;
   private mobileCatsExpanded = false;
+  private drawerOpen = false;
 
   private lbFetchSeq = 0;
   private toastTimer: number | null = null;
   private quoteTimer: number | null = null;
   private pulseStats: LivePulseStats;
+  private themeState: ThemeState;
   private unsubscribePulse: (() => void) | null = null;
+  private unsubscribeVotes: (() => void) | null = null;
+  private unsubscribeTheme: (() => void) | null = null;
+  private upcomingRoadmap: UpcomingRoadmap | null = null;
   private destroyed = false;
+
+  private readonly handleWindowKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || !this.drawerOpen || this.destroyed) return;
+    if (typeof document !== 'undefined') {
+      const modalOpen = Boolean(
+        document.querySelector(
+          '[data-testid="command-palette"], [data-testid="opening-story-modal"], [data-testid="marble-locker-modal"], [data-testid="daily-share-modal"], [data-testid="postmatch-modal"], [data-testid="coffee-support-modal"]',
+        ),
+      );
+      if (modalOpen) return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    this.audio.playUiTap();
+    this.setDrawerOpen(false);
+  };
 
   constructor(
     root: HTMLElement,
@@ -116,6 +143,10 @@ export class HomeWorkbench {
     this.audio = audio;
     this.callbacks = callbacks;
     this.pulseStats = livePulse.getStats();
+    this.themeState = {
+      preference: themeManager.getPreference(),
+      effective: themeManager.getEffectiveTheme(),
+    };
 
     this.container = document.createElement('div');
     this.container.className = 'workbench-shell';
@@ -128,7 +159,20 @@ export class HomeWorkbench {
         this.applyLivePulseStats(stats);
       }
     });
+    this.unsubscribeVotes = upcomingVotes.subscribe((snap) => {
+      if (!this.destroyed) {
+        this.applyUpcomingVotesToPulse(snap);
+      }
+    });
+    this.unsubscribeTheme = themeManager.subscribe((state) => {
+      this.themeState = state;
+      if (!this.destroyed) {
+        this.applyThemeState(state);
+      }
+    });
+    void upcomingVotes.fetchUpcomingVotes();
     if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.handleWindowKeyDown);
       this.quoteTimer = window.setInterval(() => {
         if (this.destroyed) return;
         this.quoteIndex = (this.quoteIndex + 1) % NINETY_GOLDEN_DAYS_QUOTES.length;
@@ -149,9 +193,25 @@ export class HomeWorkbench {
 
   public destroy(): void {
     this.destroyed = true;
+    this.drawerOpen = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.handleWindowKeyDown);
+    }
     if (this.unsubscribePulse) {
       this.unsubscribePulse();
       this.unsubscribePulse = null;
+    }
+    if (this.unsubscribeVotes) {
+      this.unsubscribeVotes();
+      this.unsubscribeVotes = null;
+    }
+    if (this.unsubscribeTheme) {
+      this.unsubscribeTheme();
+      this.unsubscribeTheme = null;
+    }
+    if (this.upcomingRoadmap) {
+      this.upcomingRoadmap.destroy();
+      this.upcomingRoadmap = null;
     }
     if (this.toastTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.toastTimer);
@@ -162,6 +222,7 @@ export class HomeWorkbench {
       this.quoteTimer = null;
     }
     this.container.remove();
+    syncBodyScrollLock();
   }
 
   private getCurrentLaunchSource(): LaunchSource {
@@ -223,6 +284,70 @@ export class HomeWorkbench {
     return `All Street Games (${visibleCount})`;
   }
 
+  private getMobileThemeMeta(pref: ThemePreference): {
+    icon: string;
+    label: string;
+    title: string;
+  } {
+    if (pref === 'day') {
+      return {
+        icon: '☀️',
+        label: 'Theme: Day (tap to switch)',
+        title: 'Day Mode (4:30 PM Sun) — tap to cycle theme',
+      };
+    }
+    if (pref === 'night') {
+      return {
+        icon: '🌙',
+        label: 'Theme: Night (tap to switch)',
+        title: 'Night Mode (6:15 PM Dusk) — tap to cycle theme',
+      };
+    }
+    return {
+      icon: '🖥️',
+      label: 'Theme: Auto (tap to switch)',
+      title: 'Auto Theme (follows system) — tap to cycle theme',
+    };
+  }
+
+  private renderThemeSwitcher(testId: string, source: 'header' | 'drawer'): string {
+    const activePref = this.themeState.preference;
+    const prefix = source === 'drawer' ? 'drawer-theme-opt' : 'theme-opt';
+    const options: ReadonlyArray<{ pref: ThemePreference; label: string; title: string }> = [
+      { pref: 'system', label: 'Auto', title: 'Follow system appearance' },
+      { pref: 'day', label: 'Day', title: '4:30 PM Golden Sun (Day Mode)' },
+      { pref: 'night', label: 'Night', title: '6:15 PM Twilight Dusk (Night Mode)' },
+    ];
+
+    const buttonsHtml = options
+      .map((opt) => {
+        const active = activePref === opt.pref;
+        return `
+          <button
+            type="button"
+            class="wb-theme-pill ${active ? 'wb-theme-pill--active' : ''}"
+            data-theme-pref="${opt.pref}"
+            data-theme-source="${source}"
+            data-testid="${prefix}-${opt.pref}"
+            aria-pressed="${active ? 'true' : 'false'}"
+            title="${escapeHtml(opt.title)}"
+          >${opt.label}</button>
+        `;
+      })
+      .join('');
+
+    return `
+      <div
+        class="wb-theme-switcher"
+        data-testid="${escapeHtml(testId)}"
+        role="group"
+        aria-label="Theme Mode"
+      >
+        ${buttonsHtml}
+      </div>
+    `;
+  }
+
   private renderLivePulseBar(stats: LivePulseStats): string {
     const isLive = stats.source === 'live';
     const trendingLabel = getTrendingGameLabel(stats.trendingGame);
@@ -230,13 +355,17 @@ export class HomeWorkbench {
     const onlineNow = Math.max(0, Math.round(stats.onlineNow));
     const totalRounds = Math.max(0, Math.round(stats.totalRounds));
     const minutesSaved = Math.max(0, Math.round(stats.minutesSaved ?? totalRounds * 2));
+    const combinedVotes = Math.max(0, Math.round(upcomingVotes.getSnapshot().combinedVotes));
 
     return `
       <section class="wb-pulse-bar" data-testid="live-pulse-bar" aria-label="Live Gully Pulse">
         <div class="wb-pulse-left">
-          <span class="wb-pulse-live-pill">
+          <span
+            class="wb-pulse-live-pill ${isLive ? 'wb-pulse-source--live' : 'wb-pulse-source--local'}"
+            data-testid="live-pulse-source"
+          >
             <span class="wb-pulse-dot" aria-hidden="true">●</span>
-            <span>LIVE</span>
+            <span data-pulse-source-text>${isLive ? 'LIVE' : 'LOCAL MODE'}</span>
           </span>
           <div class="wb-pulse-metrics">
             <span class="wb-pulse-metric" data-testid="live-pulse-visitors">
@@ -255,15 +384,20 @@ export class HomeWorkbench {
               <strong data-pulse-field="minutesSaved">${minutesSaved}</strong> Mins of 1998 Saved
             </span>
             <span class="wb-pulse-sep" aria-hidden="true">·</span>
+            <button
+              type="button"
+              class="wb-pulse-metric wb-pulse-votes-btn"
+              data-testid="live-pulse-votes-btn"
+              title="Jump to Upcoming 90s Classics Votes"
+            >
+              ▲ <strong data-pulse-field="votes">${combinedVotes.toLocaleString('en-US')}</strong> Votes
+            </button>
+            <span class="wb-pulse-sep" aria-hidden="true">·</span>
             <span class="wb-pulse-metric wb-pulse-trending" data-testid="live-pulse-trending">
               Trending: <strong data-pulse-field="trending">${escapeHtml(trendingLabel)}</strong>
             </span>
           </div>
         </div>
-        <span
-          class="wb-pulse-source ${isLive ? 'wb-pulse-source--live' : 'wb-pulse-source--local'}"
-          data-testid="live-pulse-source"
-        >${isLive ? 'Live' : 'Local Mode'}</span>
       </section>
     `;
   }
@@ -688,6 +822,12 @@ export class HomeWorkbench {
 
   private render(): void {
     const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    const filterScrollLeft =
+      this.container.querySelector<HTMLElement>('.wb-filter-row')?.scrollLeft ?? 0;
+    if (this.upcomingRoadmap) {
+      this.upcomingRoadmap.destroy();
+      this.upcomingRoadmap = null;
+    }
     this.pulseStats = livePulse.getStats();
     const save = this.storage.load();
     const dateKey = getLocalDateKey();
@@ -751,13 +891,31 @@ export class HomeWorkbench {
 
     const fact = GULLY_90S_FACTS[this.factIndex % GULLY_90S_FACTS.length];
     const ambienceOn = this.audio.isEveningAmbienceOn?.() ?? false;
+    this.themeState = {
+      preference: themeManager.getPreference(),
+      effective: themeManager.getEffectiveTheme(),
+    };
+    const mobileThemeMeta = this.getMobileThemeMeta(this.themeState.preference);
 
     this.container.innerHTML = `
-      <aside class="wb-rail-left" aria-label="Arcade Navigation">
+      <div
+        class="wb-drawer-backdrop ${this.drawerOpen ? 'wb-drawer-backdrop--open' : ''}"
+        data-testid="wb-drawer-backdrop"
+      ></div>
+      <aside
+        class="wb-rail-left ${this.drawerOpen ? 'wb-rail-left--open' : ''}"
+        aria-label="Arcade Navigation"
+      >
         <div class="wb-brand">
           <div class="wb-brand-row">
             <span class="wb-brand-title">GULLY LEGENDS</span>
             <span class="wb-brand-pill">90s Arcade</span>
+            <button
+              type="button"
+              class="wb-drawer-close"
+              data-testid="drawer-close-btn"
+              aria-label="Close Navigation Drawer"
+            >✕</button>
           </div>
           <span class="wb-brand-sub">1998 Story + 4 Street Classics</span>
         </div>
@@ -830,10 +988,47 @@ export class HomeWorkbench {
           </div>
           <div class="wb-categories-list">${categoriesHtml}</div>
         </div>
+
+        <div class="wb-nav-group wb-drawer-utilities wb-drawer-utils">
+          <div class="wb-nav-kicker">EXPERIENCE</div>
+          ${this.renderThemeSwitcher('drawer-theme-switcher', 'drawer')}
+          <button
+            type="button"
+            class="wb-nav-item"
+            data-testid="drawer-replay-intro-btn"
+          >
+            <span class="wb-nav-label">📖 Replay 90s Story</span>
+            <span class="wb-nav-badge">3 Beats</span>
+          </button>
+          <button
+            type="button"
+            class="wb-nav-item ${ambienceOn ? 'wb-nav-item--active' : ''}"
+            data-testid="drawer-ambience-btn"
+            aria-pressed="${ambienceOn ? 'true' : 'false'}"
+          >
+            <span class="wb-nav-label">🌙 Dusk Audio</span>
+            <span class="wb-nav-badge ${ambienceOn ? 'wb-nav-badge--gold' : ''}">${ambienceOn ? 'On' : 'Off'}</span>
+          </button>
+          <button
+            type="button"
+            class="wb-nav-item wb-drawer-coffee-btn"
+            data-testid="drawer-coffee-btn"
+          >
+            <span class="wb-nav-label">☕ Grab Me a Coffee</span>
+            <span class="wb-nav-badge wb-nav-badge--gold">Support</span>
+          </button>
+        </div>
       </aside>
 
       <main class="wb-workspace">
         <header class="wb-topbar">
+          <button
+            type="button"
+            class="wb-drawer-toggle"
+            data-testid="drawer-toggle-btn"
+            aria-label="Open Navigation Menu"
+            aria-expanded="${this.drawerOpen ? 'true' : 'false'}"
+          >☰</button>
           <div class="wb-topbar-brand" data-testid="topbar-brand">
             <span class="wb-topbar-brand-dot" aria-hidden="true"></span>
             <span>GULLY LEGENDS · 90s Arcade</span>
@@ -867,6 +1062,18 @@ export class HomeWorkbench {
 
           <span class="wb-trust-pill" data-testid="topbar-trust-cue">Zero Login · Local Progress</span>
 
+          ${this.renderThemeSwitcher('theme-switcher', 'header')}
+
+          <button
+            type="button"
+            class="wb-mobile-theme-btn"
+            data-testid="mobile-theme-cycle-btn"
+            aria-label="${escapeHtml(mobileThemeMeta.label)}"
+            title="${escapeHtml(mobileThemeMeta.title)}"
+          >
+            <span data-theme-cycle-icon aria-hidden="true">${mobileThemeMeta.icon}</span>
+          </button>
+
           <button
             type="button"
             class="wb-ambience-btn ${ambienceOn ? 'wb-ambience-btn--active' : ''}"
@@ -876,6 +1083,16 @@ export class HomeWorkbench {
           >
             <span aria-hidden="true">🌙</span>
             <span class="wb-ambience-text">${ambienceOn ? 'Dusk Audio On' : 'Dusk Audio'}</span>
+          </button>
+
+          <button
+            type="button"
+            class="wb-topbar-coffee-btn"
+            data-testid="topbar-coffee-btn"
+            aria-label="Grab Me a Coffee"
+            title="Grab Me a Coffee"
+          >
+            ${renderCoffeeCupSvg(18)}
           </button>
 
           <button
@@ -898,6 +1115,20 @@ export class HomeWorkbench {
 
         ${this.activeNav === 'home' ? this.renderNinetyStorySection(save) : ''}
 
+        <div class="wb-mobile-pocket-strip" data-testid="mobile-pocket-strip">
+          <div class="wb-mobile-pocket-metrics">
+            <span class="wb-mobile-pocket-stat" data-testid="mobile-pocket-coins">🪙 ${save.coins}</span>
+            <span class="wb-mobile-pocket-stat" data-testid="mobile-pocket-streak">🔥 ${save.daily.streak}d</span>
+          </div>
+          <button
+            type="button"
+            class="wb-mobile-pocket-daily"
+            data-testid="mobile-pocket-daily-btn"
+          >
+            ${dailyCleared ? 'Daily ✓' : 'Daily'}
+          </button>
+        </div>
+
         <div class="wb-section-header">
           <h2 class="wb-section-title" data-testid="wb-section-title">${escapeHtml(
             this.getSectionHeading(visibleGames.length),
@@ -910,6 +1141,8 @@ export class HomeWorkbench {
         <section class="wb-games-grid" aria-label="Street Games Showcase">
           ${cardsHtml}
         </section>
+
+        <div class="wb-roadmap-mount" data-testid="upcoming-roadmap-mount"></div>
       </main>
 
       <aside class="wb-rail-right" aria-label="Player Pocket and Leaderboards">
@@ -977,23 +1210,200 @@ export class HomeWorkbench {
           <button type="button" class="wb-btn-gold-outline" data-testid="share-gang-btn">
             Share With Your 90s Gang
           </button>
+          <button type="button" class="wb-coffee-cta-btn" data-testid="coffee-support-utility-btn">
+            ☕ Grab Me a Coffee
+          </button>
           <p class="wb-privacy-note" data-testid="privacy-note">Zero login · Your progress stays on this device</p>
         </section>
       </aside>
+
+      <nav class="wb-mobile-bottom-nav" data-testid="mobile-bottom-nav" aria-label="Quick Mobile Navigation">
+        <button
+          type="button"
+          class="wb-mbnav-item ${this.activeNav === 'home' ? 'wb-mbnav-item--active' : ''}"
+          data-testid="mbnav-home"
+          ${this.activeNav === 'home' ? 'aria-current="page"' : ''}
+        >
+          <span class="wb-mbnav-icon" aria-hidden="true">🏠</span>
+          <span class="wb-mbnav-label">Home</span>
+        </button>
+        <button
+          type="button"
+          class="wb-mbnav-item"
+          data-testid="mbnav-story"
+        >
+          <span class="wb-mbnav-icon" aria-hidden="true">⚡</span>
+          <span class="wb-mbnav-label">Story</span>
+        </button>
+        <button
+          type="button"
+          class="wb-mbnav-item"
+          data-testid="mbnav-daily"
+        >
+          <span class="wb-mbnav-icon" aria-hidden="true">🎯</span>
+          <span class="wb-mbnav-label">Daily</span>
+        </button>
+        <button
+          type="button"
+          class="wb-mbnav-item"
+          data-testid="mbnav-locker"
+        >
+          <span class="wb-mbnav-icon" aria-hidden="true">🔮</span>
+          <span class="wb-mbnav-label">Locker</span>
+        </button>
+        <button
+          type="button"
+          class="wb-mbnav-item"
+          data-testid="mbnav-vote"
+        >
+          <span class="wb-mbnav-icon" aria-hidden="true">🗳️</span>
+          <span class="wb-mbnav-label">Vote</span>
+        </button>
+      </nav>
     `;
 
     this.bindEvents(save);
+    const roadmapMount = this.container.querySelector<HTMLElement>(
+      '[data-testid="upcoming-roadmap-mount"]',
+    );
+    if (roadmapMount) {
+      this.upcomingRoadmap = new UpcomingRoadmap(roadmapMount, this.audio, {
+        onToast: (message) => this.showToast(message),
+        onShare: (title, text, url, copiedToastMessage) =>
+          this.shareMessage(title, text, url, copiedToastMessage),
+        onOpenCoffeeSupport: (source) => this.callbacks.onOpenCoffeeSupport?.(source),
+      });
+    }
     void this.loadLeaderboard(this.activeLeaderboardTab);
+    syncBodyScrollLock();
+    const filterRow = this.container.querySelector<HTMLElement>('.wb-filter-row');
+    if (filterRow && filterScrollLeft > 0) {
+      filterRow.scrollLeft = filterScrollLeft;
+    }
     if (typeof window !== 'undefined' && window.scrollY !== scrollY) {
       window.scrollTo(0, scrollY);
     }
   }
 
+  private setDrawerOpen(open: boolean): void {
+    this.drawerOpen = open;
+    const rail = this.container.querySelector<HTMLElement>('.wb-rail-left');
+    const backdrop = this.container.querySelector<HTMLElement>(
+      '[data-testid="wb-drawer-backdrop"]',
+    );
+    const toggleBtn = this.container.querySelector<HTMLButtonElement>(
+      '[data-testid="drawer-toggle-btn"]',
+    );
+    rail?.classList.toggle('wb-rail-left--open', open);
+    backdrop?.classList.toggle('wb-drawer-backdrop--open', open);
+    toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    syncBodyScrollLock();
+  }
+
+  private prefersReducedMotion(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+
+  private scrollToTop(): void {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({
+      top: 0,
+      behavior: this.prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }
+
+  private scrollToUpcomingRoadmap(): void {
+    const roadmap = this.container.querySelector<HTMLElement>(
+      '[data-testid="upcoming-roadmap-section"]',
+    );
+    if (roadmap && typeof roadmap.scrollIntoView === 'function') {
+      roadmap.scrollIntoView({
+        behavior: this.prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+  }
+
   private bindEvents(save: SaveData): void {
+    this.container
+      .querySelector('[data-testid="drawer-toggle-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(!this.drawerOpen);
+      });
+
+    this.container
+      .querySelector('[data-testid="drawer-close-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+      });
+
+    this.container
+      .querySelector('[data-testid="wb-drawer-backdrop"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+      });
+
+    this.container
+      .querySelector('[data-testid="drawer-replay-intro-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.callbacks.onReplayIntro?.();
+      });
+
+    this.container
+      .querySelector('[data-testid="drawer-ambience-btn"]')
+      ?.addEventListener('click', () => {
+        this.setDrawerOpen(false);
+        this.callbacks.onToggleAmbience?.();
+      });
+
+    this.container
+      .querySelector('[data-testid="drawer-coffee-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.callbacks.onOpenCoffeeSupport?.('drawer');
+      });
+
+    this.container
+      .querySelectorAll<HTMLButtonElement>('button[data-theme-pref]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pref = btn.dataset.themePref as ThemePreference | undefined;
+          const source = btn.dataset.themeSource === 'drawer' ? 'drawer' : 'header';
+          if (!pref) return;
+          this.audio.playUiTap();
+          themeManager.setPreference(pref, source);
+        });
+      });
+
+    this.container
+      .querySelector('[data-testid="mobile-theme-cycle-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        themeManager.cyclePreference('mobile');
+      });
+
+    this.container
+      .querySelector('[data-testid="live-pulse-votes-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.scrollToUpcomingRoadmap();
+      });
+
     this.container
       .querySelector('[data-testid="nav-home"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.activeNav = 'home';
         this.activeCategory = 'all';
         this.activeChip = 'all';
@@ -1004,6 +1414,7 @@ export class HomeWorkbench {
       .querySelector('[data-testid="nav-recent"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.activeNav = 'recent';
         this.render();
       });
@@ -1012,6 +1423,7 @@ export class HomeWorkbench {
       .querySelector('[data-testid="nav-favorites"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.activeNav = 'favorites';
         this.render();
       });
@@ -1028,6 +1440,7 @@ export class HomeWorkbench {
       .querySelector('[data-testid="quick-protocol"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.callbacks.onLaunchGame('gully-protocol', 'story', { startStage: 1 });
       });
 
@@ -1042,6 +1455,7 @@ export class HomeWorkbench {
       .querySelector('[data-testid="quick-daily"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.callbacks.onLaunchGame('goli', 'card', { mode: 'daily' });
       });
 
@@ -1049,6 +1463,7 @@ export class HomeWorkbench {
       .querySelector('[data-testid="quick-endless"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.callbacks.onLaunchGame('goli', 'card', { mode: 'endless' });
       });
 
@@ -1056,7 +1471,59 @@ export class HomeWorkbench {
       .querySelector('[data-testid="locker-btn"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
+        this.setDrawerOpen(false);
         this.callbacks.onOpenLocker();
+      });
+
+    this.container
+      .querySelector('[data-testid="mobile-pocket-daily-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onLaunchGame('goli', 'card', { mode: 'daily' });
+      });
+
+    this.container
+      .querySelector('[data-testid="mbnav-home"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.activeNav = 'home';
+        this.activeCategory = 'all';
+        this.activeChip = 'all';
+        this.render();
+        this.scrollToTop();
+      });
+
+    this.container
+      .querySelector('[data-testid="mbnav-story"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.callbacks.onLaunchGame('gully-protocol', 'story', { startStage: 1 });
+      });
+
+    this.container
+      .querySelector('[data-testid="mbnav-daily"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.callbacks.onLaunchGame('goli', 'card', { mode: 'daily' });
+      });
+
+    this.container
+      .querySelector('[data-testid="mbnav-locker"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.callbacks.onOpenLocker();
+      });
+
+    this.container
+      .querySelector('[data-testid="mbnav-vote"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.setDrawerOpen(false);
+        this.scrollToUpcomingRoadmap();
       });
 
     this.container
@@ -1156,6 +1623,7 @@ export class HomeWorkbench {
           const catId = btn.dataset.categoryId as WorkbenchCategoryId | undefined;
           if (!catId) return;
           this.audio.playUiTap();
+          this.setDrawerOpen(false);
           this.activeNav = 'home';
           this.activeCategory = catId;
           this.activeChip = 'all';
@@ -1214,6 +1682,15 @@ export class HomeWorkbench {
             return;
           }
           activateEpisodeMood();
+        });
+        episodeEl.addEventListener('keydown', (e) => {
+          if ((e.target as HTMLElement | null)?.closest('button[data-episode-jump]')) {
+            return;
+          }
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            activateEpisodeMood();
+          }
         });
       });
 
@@ -1324,6 +1801,20 @@ export class HomeWorkbench {
       });
 
     this.container
+      .querySelector('[data-testid="coffee-support-utility-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onOpenCoffeeSupport?.('utility');
+      });
+
+    this.container
+      .querySelector('[data-testid="topbar-coffee-btn"]')
+      ?.addEventListener('click', () => {
+        this.audio.playUiTap();
+        this.callbacks.onOpenCoffeeSupport?.('header');
+      });
+
+    this.container
       .querySelector('[data-testid="story-share-btn"]')
       ?.addEventListener('click', () => {
         this.audio.playUiTap();
@@ -1343,14 +1834,28 @@ export class HomeWorkbench {
     });
     this.shareTemplateIdx = (this.shareTemplateIdx + 1) % 3;
 
+    await this.shareMessage(
+      'GULLY LEGENDS: 90s Street Arcade',
+      shareText,
+      liveUrl,
+      'Copied! Send it to your childhood gang',
+    );
+  }
+
+  private async shareMessage(
+    title: string,
+    text: string,
+    url: string,
+    copiedToastMessage = 'Copied! Send it to your childhood gang',
+  ): Promise<void> {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         const shareResult = await Promise.race([
           navigator
             .share({
-              title: 'GULLY LEGENDS: 90s Street Arcade',
-              text: shareText,
-              url: liveUrl,
+              title,
+              text,
+              url,
             })
             .then(() => 'shared' as const),
           new Promise<'timeout'>((resolve) => {
@@ -1366,7 +1871,37 @@ export class HomeWorkbench {
       }
     }
 
-    await this.copyShareText(shareText);
+    await this.copyShareText(text, copiedToastMessage);
+  }
+
+  private applyUpcomingVotesToPulse(snapshot: UpcomingVotesSnapshot): void {
+    const votesEl = this.container.querySelector<HTMLElement>('[data-pulse-field="votes"]');
+    if (votesEl) {
+      votesEl.textContent = Math.max(0, Math.round(snapshot.combinedVotes)).toLocaleString('en-US');
+    }
+  }
+
+  private applyThemeState(state: ThemeState): void {
+    this.container
+      .querySelectorAll<HTMLButtonElement>('button[data-theme-pref]')
+      .forEach((btn) => {
+        const active = btn.dataset.themePref === state.preference;
+        btn.classList.toggle('wb-theme-pill--active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+
+    const mobileBtn = this.container.querySelector<HTMLButtonElement>(
+      '[data-testid="mobile-theme-cycle-btn"]',
+    );
+    if (mobileBtn) {
+      const meta = this.getMobileThemeMeta(state.preference);
+      mobileBtn.setAttribute('aria-label', meta.label);
+      mobileBtn.setAttribute('title', meta.title);
+      const iconEl = mobileBtn.querySelector<HTMLElement>('[data-theme-cycle-icon]');
+      if (iconEl) {
+        iconEl.textContent = meta.icon;
+      }
+    }
   }
 
   private applyLivePulseStats(stats: LivePulseStats): void {
@@ -1410,7 +1945,12 @@ export class HomeWorkbench {
       '[data-testid="live-pulse-source"]',
     );
     if (sourceEl) {
-      sourceEl.textContent = isLive ? 'Live' : 'Local Mode';
+      const textEl = sourceEl.querySelector<HTMLElement>('[data-pulse-source-text]');
+      if (textEl) {
+        textEl.textContent = isLive ? 'LIVE' : 'LOCAL MODE';
+      } else {
+        sourceEl.textContent = isLive ? 'LIVE' : 'LOCAL MODE';
+      }
       sourceEl.classList.toggle('wb-pulse-source--live', isLive);
       sourceEl.classList.toggle('wb-pulse-source--local', !isLive);
     }
@@ -1502,7 +2042,10 @@ export class HomeWorkbench {
       .join('');
   }
 
-  private async copyShareText(text: string): Promise<void> {
+  private async copyShareText(
+    text: string,
+    toastMessage = 'Copied! Send it to your childhood gang',
+  ): Promise<void> {
     let copied = false;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -1536,7 +2079,7 @@ export class HomeWorkbench {
       textarea.remove();
     }
 
-    this.showToast('Copied! Send it to your childhood gang');
+    this.showToast(toastMessage);
   }
 
   private showToast(message: string): void {

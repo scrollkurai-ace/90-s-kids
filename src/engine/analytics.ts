@@ -1,4 +1,4 @@
-import type { StreetGameId } from './types';
+import type { EffectiveTheme, StreetGameId, ThemePreference } from './types';
 
 export type AnalyticsEventName =
   | 'first_flick_completed'
@@ -10,7 +10,15 @@ export type AnalyticsEventName =
   | 'game_started'
   | 'game_run_ended'
   | 'home_game_launched'
-  | 'game_favorited';
+  | 'game_favorited'
+  | 'upcoming_game_voted'
+  | 'milestone_3d_backed'
+  | 'theme_changed'
+  | 'coffee_popup_shown'
+  | 'coffee_modal_opened'
+  | 'coffee_upi_selected'
+  | 'coffee_upi_copied'
+  | 'coffee_bmac_clicked';
 
 export interface AnalyticsEventPayloadMap {
   first_flick_completed: { timeToFirstFlickMs: number; isFirstVisit: boolean };
@@ -44,6 +52,40 @@ export interface AnalyticsEventPayloadMap {
     source: 'card' | 'command_palette' | 'shortcut' | 'recent' | 'story';
   };
   game_favorited: { gameId: StreetGameId; favorited: boolean };
+  upcoming_game_voted: {
+    gameId: string;
+    voted: boolean;
+    votes: number;
+    source: 'live' | 'local';
+  };
+  milestone_3d_backed: {
+    backed: boolean;
+    milestoneVotes: number;
+    combinedVotes: number;
+    goal: number;
+    source: 'live' | 'local';
+  };
+  theme_changed: {
+    preference: ThemePreference;
+    effective: EffectiveTheme;
+    source: 'header' | 'drawer' | 'mobile' | 'system';
+  };
+  coffee_popup_shown: {
+    trigger: 'round_complete' | 'upcoming_vote' | 'browse_timer';
+  };
+  coffee_modal_opened: {
+    source: 'utility' | 'drawer' | 'milestone' | 'nudge' | 'header';
+  };
+  coffee_upi_selected: {
+    app: 'gpay' | 'phonepe' | 'paytm' | 'generic';
+    amount: number;
+  };
+  coffee_upi_copied: {
+    amount: number;
+  };
+  coffee_bmac_clicked: {
+    amount: number;
+  };
 }
 
 export interface RecordedAnalyticsEvent<

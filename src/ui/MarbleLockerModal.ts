@@ -2,6 +2,151 @@ import type { IAudioEngine, IStorageService, MarbleVisualStyle } from '../engine
 import { STRIKERS } from '../games/goli/strikers';
 import { escapeHtml } from './ComicDialogue';
 
+const MODAL_SHEET_STYLE_ID = 'gully-modal-sheet-styles';
+
+const MODAL_SHEET_CSS = `
+.arcade-modal-backdrop,
+.cmd-palette-backdrop {
+  overscroll-behavior: contain;
+}
+
+.arcade-modal--sheet {
+  overscroll-behavior: contain;
+}
+
+.cmd-palette-close-btn {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .arcade-modal-backdrop {
+    align-items: flex-end;
+    padding: max(10px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
+  }
+
+  #arcade-screen .arcade-modal-backdrop,
+  .game-stage .arcade-modal-backdrop {
+    align-items: flex-end;
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .arcade-modal.arcade-modal--sheet {
+    width: 100%;
+    max-width: 460px;
+    max-height: min(90dvh, 100%);
+    border-radius: 14px 14px 10px 10px;
+    overscroll-behavior: contain;
+  }
+
+  .arcade-modal.arcade-modal--sheet .modal-header {
+    padding: 10px 12px;
+  }
+
+  .arcade-modal.arcade-modal--sheet .modal-body {
+    max-height: calc(90dvh - 56px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .arcade-modal.arcade-modal--sheet .pixel-btn,
+  .arcade-modal.arcade-modal--sheet .pixel-btn--sm {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+
+  .arcade-modal.arcade-modal--sheet .lb-input {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  .cmd-palette-backdrop {
+    align-items: flex-end;
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
+  }
+
+  .cmd-palette-dialog {
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 14px 14px 10px 10px;
+    overscroll-behavior: contain;
+  }
+
+  .cmd-palette-list {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .cmd-palette-item {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
+  .cmd-palette-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--wb-border-strong, #3f3f46);
+    background: var(--wb-bg, #121214);
+    color: var(--wb-text-muted, #a1a1aa);
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .cmd-palette-footer {
+    display: none;
+  }
+}
+`;
+
+export function ensureModalSheetStyles(): void {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return;
+  }
+  const head = document.head;
+  if (!head || typeof head.appendChild !== 'function') {
+    return;
+  }
+  if (
+    typeof document.getElementById === 'function' &&
+    document.getElementById(MODAL_SHEET_STYLE_ID)
+  ) {
+    return;
+  }
+  const styleEl = document.createElement('style');
+  if (!styleEl) return;
+  styleEl.id = MODAL_SHEET_STYLE_ID;
+  styleEl.textContent = MODAL_SHEET_CSS;
+  head.appendChild(styleEl);
+}
+
+export function syncBodyScrollLock(): void {
+  if (
+    typeof document === 'undefined' ||
+    !document.body ||
+    typeof document.querySelector !== 'function'
+  ) {
+    return;
+  }
+  const locked = Boolean(
+    document.querySelector(
+      '.wb-rail-left--open, .play-stage-viewport, [data-scroll-lock="true"]',
+    ),
+  );
+  document.body.classList?.toggle('wb-scroll-locked', locked);
+}
+
 let badgeIdCounter = 0;
 
 export function renderMarbleBadgeSvg(
@@ -107,12 +252,14 @@ export class MarbleLockerModal {
 
   public open(onChange?: () => void, onClose?: () => void): void {
     this.close();
+    ensureModalSheetStyles();
     this.onChange = onChange;
     this.onClose = onClose;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'arcade-modal-backdrop arcade-modal-backdrop--top';
     backdrop.setAttribute('data-testid', 'marble-locker-modal');
+    backdrop.setAttribute('data-scroll-lock', 'true');
 
     backdrop.addEventListener('click', (ev) => {
       if (ev.target === backdrop) {
@@ -133,6 +280,7 @@ export class MarbleLockerModal {
 
     this.backdrop = backdrop;
     this.root.appendChild(backdrop);
+    syncBodyScrollLock();
     this.renderContents();
   }
 
@@ -178,7 +326,7 @@ export class MarbleLockerModal {
     }).join('');
 
     this.backdrop.innerHTML = `
-      <div class="arcade-modal" role="dialog" aria-modal="true" aria-label="Marble Locker">
+      <div class="arcade-modal arcade-modal--sheet" role="dialog" aria-modal="true" aria-label="Marble Locker">
         <div class="modal-header">
           <span class="modal-title">MARBLE LOCKER</span>
           <div style="display:flex;align-items:center;gap:6px;">
@@ -241,6 +389,7 @@ export class MarbleLockerModal {
       this.backdrop.remove();
       this.backdrop = null;
     }
+    syncBodyScrollLock();
   }
 
   public destroy(): void {
